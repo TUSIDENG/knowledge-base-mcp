@@ -4,12 +4,12 @@ systems: [kb-gateway]
 doc_type: rfc
 status: frozen
 owner: david
-version: 1.4
-related: [spec/02-Branch与Worktree与内嵌知识库.md, decisions/adr-003-向量模型与向量数据库选型.md]
+version: 1.5
+related: [spec/02-Branch与Worktree与内嵌知识库.md, decisions/adr-003-向量模型与向量数据库选型.md, guides/t3code-使用指南.md]
 ---
 # 多 Agent 并发开发 · 共享知识库架构设计
 
-> 版本：v1.4（新增图片 / 图表向量支持：文本表与图片表分离，架构图、ER 图可跨模态检索）
+> 版本：v1.5（引入 T3 Code 作为可选调度控制面：多端管理调度 Agent、会话持久化，与本项目通过 MCP 正交集成）
 > 适用场景：个人 / 小团队，维护多个独立项目（如 ERP 中台 + OMS + RPS + PDM），需要多个编码 Agent 各自开发或由一个调度 Agent 统一编排并行开发，所有 Agent 共享同一套项目知识库。
 > 配套文档：《Branch + Worktree 与内嵌知识库搭配使用指南》
 
@@ -24,7 +24,7 @@ related: [spec/02-Branch与Worktree与内嵌知识库.md, decisions/adr-003-向�
 | G1 | 知识库共享 | 任意数量的 Agent（含并行运行的）可同时读到同一份知识，检索结果一致、权限一致 |
 | G2 | 知识库物理位置灵活 | 既能是独立的专门知识库目录（标准性资产），也能是某个项目仓库内部的 `knowledge/` 目录，对 Agent 完全透明 |
 | G3 | 库内隔离 | 一个仓库 = 一个 `kb_id`，库内用目录前缀分区，检索可精确限定到某个/某几个分区，默认不串区 |
-| G4 | 两种开发模式 | 模式一：单 Agent 直连知识库+仓库自行开发；模式二：用现成 Agent（OpenCode / Claude Code 等）作调度器拆任务并派发子代理，项目只提供 worktree、黑板与合并薄层 |
+| G4 | 两种开发模式 | 模式一：单 Agent 直连知识库+仓库自行开发；模式二：用现成 Agent（OpenCode / Claude Code 等）作调度器拆任务并派发子代理，项目只提供 worktree、黑板与合并薄层；**可选**用 T3 Code 作为控制面包裹这些调度 Agent，提供多端访问、会话持久化与远程控制 |
 | G5 | 并发安全 | 多个 Agent 并行改代码不互相覆盖；并行写知识库不产生脏数据 |
 | G6 | 产出回流 | Agent 开发产出（方案、SQL、脚本、决策记录）可沉淀回知识库，且不污染已冻结的契约 |
 | G7 | 增量更新 | 知识库文档新增/修改后，无需人工全量重建即可被检索到 |
@@ -54,6 +54,7 @@ related: [spec/02-Branch与Worktree与内嵌知识库.md, decisions/adr-003-向�
 | 共享语义 | **共享读 + 受控写（提案制）** | 多 Agent 并发直接改契约库必然产生脏数据；契约变更必须人工确认 | 全开放读写：并行 Agent 会互相覆盖，且契约漂移无法审计 |
 | 并发隔离 | **每 Worker 一个 git worktree** | 文件系统级隔离，最彻底，零额外锁逻辑 | 同一工作区加文件锁：Agent 的 CLI 工具链假设独占工作区，加锁会破坏其行为 |
 | Agent 间通信 | **共享黑板（Blackboard）** | 可控、可审计、无死锁，异构 Agent 之间唯一可行的通用通信方式 | 点对点直连：异构 CLI 之间无法建立会话，且易循环等待 |
+| 调度控制面（可选） | **T3 Code（开源，包裹现有 Agent CLI）** | 不实现 agent、不换模型；在本机跑 server 接管已登录的 Codex / Claude Code / OpenCode 等，多端（桌面/网页/手机）统一管理线程、审批、checkpoint 与回滚；本项目的 MCP 知识库照常挂载到各 provider，二者正交 | 自研编排 GUI：重复造轮子且无多端/远程能力；强绑定某一 Agent 产品：失去异构混编灵活性 |
 
 ---
 
@@ -136,6 +137,7 @@ related: [spec/02-Branch与Worktree与内嵌知识库.md, decisions/adr-003-向�
 1. **Agent 不认识目录，只认识 `kb_id`（= 仓库）。** 物理位置是 KB Registry 的实现细节：文档在独立仓库还是在项目仓库的 `knowledge/` 里，对 Agent 完全透明，换项目、换形态都不用改提示词。库内分类靠 `prefixes`，不用新增 kb_id。
 2. **一切共享走 MCP，不走文件系统直读。** 这样才能在网关层做授权裁剪、并发控制、结果溯源。Agent 允许直读源文件（`kb_read` 返回路径），但检索必须经网关。
 3. **知识库只读，产出走提案。** Worker 不能直接写知识库正文，只能写黑板和提案队列，人工/调度 Agent 审核后归档。这是多 Agent 并发下不污染契约的唯一可靠办法。
+4. **调度控制面可选叠加。** T3 Code 可作为外层控制面包裹模式二的调度 Agent，提供多端访问、会话持久化与远程审批；它不替代任务拆解与派发，也不改变本项目的 MCP 接入方式（详见 5.5）。
 
 ---
 
@@ -743,6 +745,29 @@ Codex/OpenCode/Gemini 这些 CLI Agent 工具链假设自己独占工作目录�
 
 **worktree 的额外收益**：每个 Worker 的改动天然在独立分支，审查时 `git diff agent/T1..main` 就是它的完整产出，不需要从日志里猜它改了什么。
 
+### 5.5 调度控制面：T3 Code（可选外层）
+
+T3 Code 是开源的 **Agent 控制面**（`pingdotgg/t3code`），定位在调度 Agent **之上**，不实现 agent、不换模型：它在本机跑一个 server，接管已经登录好的 Codex / Claude Code / OpenCode / Cursor / Grok 等 CLI，再用桌面 / 网页 / iOS / Android 客户端去管理它们。本项目把它列为**可选的外层控制面**，默认不依赖；启用它不改变 5.1~5.4 的任何结论。
+
+**它解决什么：**
+
+- **多端与会话持久化**：线程、审批、checkpoint、回滚在 T3 的 SQLite + 事件日志里持久化，服务端崩溃可恢复；checkpoint 用隐藏 Git ref 保存，不污染你的分支。
+- **远程控制**：手机/网页能审批权限、掐掉卡住的一轮、看进度；执行始终留在拥有工作区的那台机器，客户端不能用自己的文件系统或凭据替代。
+- **不替换调度逻辑**：任务拆解和 subagent 派发仍由 OpenCode / Claude Code 等原生完成，T3 只是把它们的 CLI 管起来。
+
+**记忆归属要分清（两层，别混淆）：**
+
+| 记忆类型 | 归属 | 内容 |
+|---|---|---|
+| 会话级记忆 | **T3 Code** | 线程历史、checkpoint、diff、恢复状态 |
+| 模型级上下文与长期记忆 | **各 Provider** | 对话上下文、`.claude`、各自 memory 功能 |
+
+T3 记录"线程跑到哪、能不能回滚"，但不替 provider 维护模型语义记忆；换 provider 模型上下文就换一套，T3 那层会话记录仍可跨 provider 存在。
+
+**与本项目的关系（正交）：** 本项目的 `kb-gateway` MCP server 照常挂到各个 provider 的 MCP 配置里（见 [guides/agent-mcp-配置.md](../guides/agent-mcp-配置.md)），provider 自己连 MCP、调 `kb_search`；T3 不插手 MCP 链路。T3 管"谁来干活、在哪干活、多端可见"，本项目管"干活的人能查到什么知识"。进阶场景可用 T3 的 peer link 把知识库 MCP 跨环境暴露给别的机器上的 agent，但非必须。
+
+**边界提醒：** T3 不是沙箱（agent 仍以你的用户身份运行，能读密钥、动仓库）；必须自备已登录的 provider，否则没有 agent 可用；新线程默认 Full access，自托管时建议先在设置里收紧。安装、配置、典型工作流与排错见 [guides/t3code-使用指南.md](../guides/t3code-使用指南.md)。
+
 ---
 
 ## 6. 黑板（Blackboard）：异构 Agent 的共享状态
@@ -850,6 +875,8 @@ CREATE UNIQUE INDEX idx_lease_holder ON blackboard_lease(run_id, holder_agent);
 4. worktree 生命周期（保留供审查 vs 清理）—— 由薄层 `kb-gateway worktree` 管理
 
 只有需要**固定、可复现的 DAG**（如夜间批量生成）才退回薄层顺序执行或外部脚本；这类场景不需要重写通用 planner。
+
+> T3 Code 不在上表的对比维度里：它不是调度器，而是包裹上表"现成 Agent 原生调度"的**外层控制面**（多端、持久化、远程），启用与否不改变上表结论。详见 5.5。
 
 ---
 

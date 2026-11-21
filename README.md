@@ -64,6 +64,7 @@ Worker(codex/opencode/gemini) ──MCP──▶ KB Gateway ──▶ 存储
 - **模型依赖**：uv 管理项目；线上模型零本地 ML 依赖，只有首次运行本地模型才安装 `local-models` extra 并下载模型
 - **并发隔离**：每个 Worker 一个独立 `git worktree`
 - **通信**：Worker 之间不直接对话，通过黑板读写同一 key 交换数据契约
+- **调度控制面（可选）**：可用 T3 Code 作为外层控制面包裹 Codex / Claude Code / OpenCode 等，提供多端访问、会话持久化与远程审批；与知识库 MCP 正交集成（见 [使用指南](knowledge/guides/t3code-使用指南.md)）
 
 ---
 
@@ -169,13 +170,15 @@ knowledge_bases:
 
 ## 设计文档索引
 
-三份文档是本仓库的知识源，也是实现依据：
+以下文档是本仓库的知识源，也是实现依据：
 
 | 文档 | 内容 |
 |---|---|
-| [knowledge/spec/01-多Agent共享知识库架构.md](knowledge/spec/01-多Agent共享知识库架构.md) | 架构与四层映射、Registry、7 个 MCP 工具、持久化队列、检索降级、图片/图表向量、Web 知识库/索引/提案/模型管理、uv 可选依赖、黑板与调度、工程部署和风险清单 |
+| [knowledge/spec/01-多Agent共享知识库架构.md](knowledge/spec/01-多Agent共享知识库架构.md) | 架构与四层映射、Registry、7 个 MCP 工具、持久化队列、检索降级、图片/图表向量、T3 Code 可选调度控制面、Web 知识库/索引/提案/模型管理、uv 可选依赖、黑板与调度、工程部署和风险清单 |
 | [knowledge/spec/02-Branch与Worktree与内嵌知识库.md](knowledge/spec/02-Branch与Worktree与内嵌知识库.md) | branch 与 worktree、Git 对象索引、ref 授权、watcher/hook/轮询对账、未提交变更处理、异步 hook、五种典型场景与反模式 |
 | [knowledge/decisions/adr-003-向量模型与向量数据库选型.md](knowledge/decisions/adr-003-向量模型与向量数据库选型.md) | 向量与向量库原理、文本/图片模型候选对比、LanceDB 选型依据与代价、容量估算与演进路线 |
+| [knowledge/guides/agent-mcp-配置.md](knowledge/guides/agent-mcp-配置.md) | kb-gateway HTTP MCP 常驻，Cursor / Trae / Codex / OpenCode / Claude Code 接入配置与排错 |
+| [knowledge/guides/t3code-使用指南.md](knowledge/guides/t3code-使用指南.md) | T3 Code 定位/原理、记忆归属、安装、接入本项目知识库 MCP、调度工作流、peer link、边界与排错 |
 
 ---
 
