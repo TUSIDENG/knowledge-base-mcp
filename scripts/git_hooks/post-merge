@@ -1,0 +1,24 @@
+#!/bin/sh
+# 只异步通知知识库网关；embedding 与 indexed_rev 均由服务负责。
+KB_ID=__KB_ID__
+GATEWAY_URL=__GATEWAY_URL__
+
+BRANCH=$(git rev-parse --abbrev-ref HEAD) || {
+  echo "[kb] 无法读取当前 ref；定时对账会兜底"
+  exit 0
+}
+NEW_REV=$(git rev-parse HEAD) || {
+  echo "[kb] 无法读取当前提交；定时对账会兜底"
+  exit 0
+}
+
+if ! curl --fail --silent --show-error --max-time 5 \
+  -X POST "${GATEWAY_URL}/api/kbs/${KB_ID}/reindex" \
+  -H "Content-Type: application/json" \
+  --data "{\"ref\":\"${BRANCH}\",\"observed_rev\":\"${NEW_REV}\",\"source\":\"git-object\",\"full\":false}"; then
+  echo "[kb] 服务暂不可用；定时对账会兜底，无需阻塞 Git 操作"
+  exit 0
+fi
+
+echo "[kb] 已异步入队 ${NEW_REV}；完成状态请查看 Web 索引页或 kb_stat"
+exit 0

@@ -5,9 +5,13 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import shlex
+import stat
+import subprocess
 import sys
 from pathlib import Path
 
+from .automation_store import AutomationStore
 from .indexer import index_kb
 from .registry import load_raw, load_registry, registry_file, save_raw
 from .tools import kb_list
@@ -102,12 +106,101 @@ def _cmd_serve(args: argparse.Namespace) -> int:
         os.environ["KB_CONFIG"] = str(Path(args.config).expanduser())
     from .server import serve
 
-    serve(transport=args.transport, host=args.host, port=args.port)
+    serve(transport=args.transport, host=args.host, port=args.port, watch=args.watch)
+    return 0
+
+
+def _cmd_jobs_list(args: argparse.Namespace) -> int:
+    """列出 SQLite 中的持久化任务而不启动后台服务。
+
+    Args:
+        args: CLI 参数，支持 kb、status 和 limit 过滤。
+
+    Returns:
+        进程退出码。
+    """
+    ctx = load_registry(args.config)
+    ctx.registry.require_storage()
+    store = AutomationStore(ctx.registry.storage.sqlite_path)
+    _print({"jobs": store.list_jobs(kb_id=args.kb, status=args.status, limit=args.limit)})
+    return 0
+
+
+def _cmd_jobs_retry(args: argparse.Namespace) -> int:
+    """把指定失败任务重新入队，由常驻 HTTP 服务或后续 worker 执行。
+
+    Args:
+        args: 包含 job_id 的 CLI 参数。
+
+    Returns:
+        进程退出码。
+    """
+    ctx = load_registry(args.config)
+    ctx.registry.require_storage()
+    store = AutomationStore(ctx.registry.storage.sqlite_path)
+    _print(store.retry(args.job_id))
+    return 0
+
+
+def _git_hooks_dir(repo: Path) -> Path:
+    """通过 Git 解析 hooks 路径，兼容 .git 为文件的 worktree。
+
+    Args:
+        repo: 注册表中的主仓库路径。
+
+    Returns:
+        实际 hooks 目录。
+
+    Raises:
+        RuntimeError: Git 无法解析仓库。
+    """
+    completed = subprocess.run(
+        ["git", "-C", str(repo), "rev-parse", "--git-path", "hooks"],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        check=False,
+    )
+    if completed.returncode != 0:
+        raise RuntimeError(f"无法解析 Git hooks 路径：{completed.stderr.strip()}")
+    path = Path(completed.stdout.strip())
+    return (path if path.is_absolute() else repo / path).resolve()
+
+
+def _cmd_hooks_install(args: argparse.Namespace) -> int:
+    """安装只发 HTTP 通知的 post-commit 与 post-merge 脚本。
+
+    Args:
+        args: 包含 kb、url 和 config 的 CLI 参数。
+
+    Returns:
+        进程退出码。
+    """
+    ctx = load_registry(args.config)
+    kb = ctx.kb(args.kb)
+    url = args.url.rstrip("/")
+    if not url.startswith(("http://", "https://")):
+        raise ValueError("--url 必须是 http:// 或 https:// 地址")
+    repo = ctx.repo_path(kb)
+    hooks_dir = _git_hooks_dir(repo)
+    hooks_dir.mkdir(parents=True, exist_ok=True)
+    template = (Path(__file__).resolve().parent.parent / "scripts" / "git_hooks" / "post-commit").read_text(
+        encoding="utf-8"
+    )
+    content = template.replace("__KB_ID__", shlex.quote(kb.kb_id)).replace("__GATEWAY_URL__", shlex.quote(url))
+    installed = []
+    for name in ("post-commit", "post-merge"):
+        target = hooks_dir / name
+        target.write_text(content, encoding="utf-8", newline="\n")
+        target.chmod(target.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+        installed.append(str(target))
+    _print({"kb_id": kb.kb_id, "url": url, "installed": installed})
     return 0
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="kb-gateway", description="MCP 知识库网关（P0）")
+    parser = argparse.ArgumentParser(prog="kb-gateway", description="MCP 知识库网关（P2）")
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument(
         "--config",
@@ -146,6 +239,24 @@ def build_parser() -> argparse.ArgumentParser:
     listing.add_argument("--prefixes", action="store_true")
     listing.set_defaults(func=_cmd_list)
 
+    jobs = sub.add_parser("jobs", help="查看和重试持久化索引任务", parents=[common])
+    jobs_sub = jobs.add_subparsers(dest="action", required=True)
+    jobs_list = jobs_sub.add_parser("list", help="列出任务", parents=[common])
+    jobs_list.add_argument("--kb")
+    jobs_list.add_argument("--status", choices=["queued", "running", "retry_wait", "succeeded", "failed"])
+    jobs_list.add_argument("--limit", type=int, default=100)
+    jobs_list.set_defaults(func=_cmd_jobs_list)
+    jobs_retry = jobs_sub.add_parser("retry", help="重试失败任务", parents=[common])
+    jobs_retry.add_argument("job_id")
+    jobs_retry.set_defaults(func=_cmd_jobs_retry)
+
+    hooks = sub.add_parser("hooks", help="安装 Git 异步通知脚本", parents=[common])
+    hooks_sub = hooks.add_subparsers(dest="action", required=True)
+    hooks_install = hooks_sub.add_parser("install", help="安装 post-commit 和 post-merge", parents=[common])
+    hooks_install.add_argument("--kb", required=True)
+    hooks_install.add_argument("--url", default="http://127.0.0.1:8787")
+    hooks_install.set_defaults(func=_cmd_hooks_install)
+
     serve = sub.add_parser("serve", help="启动 MCP 服务", parents=[common])
     serve.add_argument(
         "--transport",
@@ -155,6 +266,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     serve.add_argument("--host", default="127.0.0.1", help="HTTP 监听地址，默认 127.0.0.1")
     serve.add_argument("--port", type=int, default=8787, help="HTTP 监听端口，默认 8787")
+    serve.add_argument("--watch", action="store_true", help="stdio 模式也启动 watcher 与后台索引")
     serve.set_defaults(func=_cmd_serve)
     return parser
 

@@ -90,8 +90,8 @@ def test_index_list_and_search(context) -> None:
     assert item["status"] == "ready"
     assert item["prefixes"] == ["api"]
 
-    result = tools.kb_search(ctx, "demo", "订单同步 幂等", prefixes=["api"], top_k=3)
-    assert result["effective_mode"] == "vector"
+    result = tools.kb_search(ctx, "demo", "订单同步 幂等", prefixes=["api"], top_k=3, mode="hybrid")
+    assert result["effective_mode"] == "hybrid"
     assert result["results"], "应检索到订单同步文档"
     top = result["results"][0]
     assert top["path"] == "knowledge/api/order-sync.md"

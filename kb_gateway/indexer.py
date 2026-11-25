@@ -10,7 +10,7 @@ from pathlib import Path, PurePosixPath
 from .chunker import Chunk, chunk_markdown, chunk_plain
 from .embedder import build_embedder
 from .parser import first_heading, parse_markdown
-from .registry import KnowledgeBase, RegistryContext
+from .registry import EmbeddingProfile, KnowledgeBase, RegistryContext
 from .store import StateStore, VectorStore
 
 TEXT_SUFFIXES = {".md", ".markdown", ".yaml", ".yml", ".sql", ".txt", ".json"}
@@ -55,6 +55,14 @@ def _sha256(text: str) -> str:
 
 def _doc_id(kb: KnowledgeBase, path: str) -> str:
     return "sha1:" + hashlib.sha1(f"{kb.kb_id}:{path}".encode("utf-8")).hexdigest()[:16]
+
+
+def _vector_hash(profile: EmbeddingProfile, content_hash: str) -> str:
+    """把文档内容与模型代次绑定，用于发现关闭向量后待补建的文档。"""
+    generation = "\0".join(
+        [profile.profile_id, profile.type, profile.model or "", profile.revision or "", str(profile.dim), content_hash]
+    )
+    return _sha256(generation)
 
 
 def _matches(path: str, patterns: list[str]) -> bool:
@@ -160,7 +168,7 @@ def _build_rows(
     ctx: RegistryContext,
     doc: SourceDoc,
     chunks: list[Chunk],
-    vectors: list[list[float]],
+    vectors: list[list[float]] | None = None,
 ) -> list[dict]:
     front, body = {}, doc.text
     if doc.path.lower().endswith((".md", ".markdown")):
@@ -176,7 +184,8 @@ def _build_rows(
     doc_id = _doc_id(kb, doc.path)
 
     rows: list[dict] = []
-    for chunk, vector in zip(chunks, vectors):
+    vector_rows = vectors if vectors is not None else [[] for _ in chunks]
+    for chunk, vector in zip(chunks, vector_rows):
         heading = chunk.heading_path or title
         enriched = "\n".join(
             part
@@ -233,9 +242,18 @@ def read_source(ctx: RegistryContext, kb: KnowledgeBase, path: str) -> tuple[str
 
 
 def index_kb(ctx: RegistryContext, kb: KnowledgeBase, full: bool = False) -> IndexReport:
+    """解析并索引知识库文档，同步维护 SQLite 分块和可选向量。
+
+    Args:
+        ctx: 注册表上下文，提供仓库路径与存储位置。
+        kb: 待索引的知识库定义。
+        full: 为真时重建全部分块及已启用的向量，用于模型或维度变更后。
+
+    Returns:
+        本次索引的统计结果，包含增删改、跳过数量与错误列表。
+    """
     ctx.registry.require_storage()
-    ctx.registry.embedding.active()
-    profile = ctx.registry.embedding.active()
+    profile = ctx.registry.embedding.active() if kb.vector_enabled else None
     state = StateStore(ctx.registry.storage.sqlite_path)
     report = IndexReport(kb_id=kb.kb_id, indexed_ref=kb.index_ref)
 
@@ -247,62 +265,109 @@ def index_kb(ctx: RegistryContext, kb: KnowledgeBase, full: bool = False) -> Ind
         report.indexed_ref = rev
 
         previous = state.docs(kb.kb_id)
-        current = {doc.path: doc for doc in docs}
-        changed = [
-            doc
-            for doc in docs
-            if full or doc.path not in previous or previous[doc.path]["content_hash"] != doc.content_hash
-        ]
-        removed = [path for path in previous if path not in current]
-
-        store = VectorStore(ctx.registry.storage.lancedb_path, kb.kb_id, profile.dim)
         previous_state = state.kb_state(kb.kb_id)
-        if previous_state and previous_state["vector_dim"] not in (None, profile.dim):
+        current = {doc.path: doc for doc in docs}
+        removed = [path for path in previous if path not in current]
+        if kb.vector_enabled and previous_state and previous_state["vector_dim"] not in (None, profile.dim):
             if not full:
                 raise RuntimeError(
                     f"{kb.kb_id} 向量维度已变化（{previous_state['vector_dim']} → {profile.dim}），请执行 reindex --full"
                 )
-            store.reset()
 
-        pending = [(doc, _chunks_for(doc)) for doc in changed]
-        pending = [(doc, chunks) for doc, chunks in pending if chunks]
-        if pending:
-            embedder = build_embedder(profile, ctx.registry.storage.model_cache_path)
-            texts = [chunk.content for _, chunks in pending for chunk in chunks]
-            vectors = embedder.embed(texts)
-            cursor = 0
-            for doc, chunks in pending:
-                rows = _build_rows(kb, ctx, doc, chunks, vectors[cursor:cursor + len(chunks)])
-                cursor += len(chunks)
-                store.upsert_doc(rows)
-                state.put_doc(
-                    kb.kb_id,
-                    doc.path,
-                    _doc_id(kb, doc.path),
-                    ctx.partition_of(kb, doc.path),
-                    doc.content_hash,
-                    doc.git_ref,
-                    len(rows),
+        pending: list[tuple[SourceDoc, list[Chunk], bool, str | None]] = []
+        for doc in docs:
+            previous_doc = previous.get(doc.path)
+            content_changed = (
+                full or previous_doc is None or previous_doc["content_hash"] != doc.content_hash
+            )
+            chunks_ready = bool(
+                previous_doc is not None
+                and state.doc_chunks_ready(kb.kb_id, previous_doc["doc_id"], previous_doc["chunk_count"])
+            )
+            vector_hash = _vector_hash(profile, doc.content_hash) if profile else None
+            vector_needed = bool(
+                profile
+                and (
+                    full
+                    or previous_doc is None
+                    or not previous_doc["vector_ready"]
+                    or previous_doc["vector_hash"] != vector_hash
                 )
-                report.chunks += len(rows)
-                if doc.path in previous:
-                    report.updated += 1
+            )
+            if content_changed or not chunks_ready or vector_needed:
+                pending.append((doc, _chunks_for(doc), vector_needed, vector_hash))
+
+        store: VectorStore | None = None
+        if profile and (full or removed or any(item[2] for item in pending)):
+            store = VectorStore(ctx.registry.storage.lancedb_path, kb.kb_id, profile.dim)
+            if full:
+                store.reset()
+        elif removed and previous_state and previous_state["vector_dim"]:
+            store = VectorStore(ctx.registry.storage.lancedb_path, kb.kb_id, previous_state["vector_dim"])
+
+        vectors_by_path: dict[str, list[list[float]]] = {}
+        vector_pending = [item for item in pending if item[2]]
+        texts = [chunk.content for doc, chunks, _, _ in vector_pending for chunk in chunks]
+        if texts:
+            embedder = build_embedder(profile, ctx.registry.storage.model_cache_path)
+            embedded = embedder.embed(texts)
+            cursor = 0
+            for doc, chunks, _, _ in vector_pending:
+                vectors_by_path[doc.path] = embedded[cursor:cursor + len(chunks)]
+                cursor += len(chunks)
+
+        for doc, chunks, vector_needed, vector_hash in pending:
+            previous_doc = previous.get(doc.path)
+            doc_id = _doc_id(kb, doc.path)
+            rows = _build_rows(kb, ctx, doc, chunks, vectors_by_path.get(doc.path))
+            if vector_needed and store:
+                if rows:
+                    store.upsert_doc(rows)
                 else:
-                    report.added += 1
+                    store.delete_docs([doc_id])
+            state.replace_chunks(kb.kb_id, doc_id, rows)
+
+            if profile:
+                ready = vector_needed or bool(previous_doc and previous_doc["vector_ready"])
+                saved_vector_hash = vector_hash if vector_needed else previous_doc["vector_hash"]
+            elif previous_doc and previous_doc["content_hash"] == doc.content_hash:
+                ready = bool(previous_doc["vector_ready"])
+                saved_vector_hash = previous_doc["vector_hash"]
+            else:
+                ready = False
+                saved_vector_hash = None
+            state.put_doc(
+                kb.kb_id,
+                doc.path,
+                doc_id,
+                ctx.partition_of(kb, doc.path),
+                doc.content_hash,
+                doc.git_ref,
+                len(rows),
+                vector_hash=saved_vector_hash,
+                vector_ready=ready,
+            )
+            report.chunks += len(rows)
+            if previous_doc:
+                report.updated += 1
+            else:
+                report.added += 1
 
         if removed:
-            store.delete_docs([previous[path]["doc_id"] for path in removed])
+            if store:
+                store.delete_docs([previous[path]["doc_id"] for path in removed])
             state.drop_docs(kb.kb_id, removed)
             report.deleted = len(removed)
-        report.skipped = len(docs) - len(changed)
+        report.skipped = len(docs) - len(pending)
 
         rows_now = state.docs(kb.kb_id)
+        vector_dim = profile.dim if profile else (previous_state["vector_dim"] if previous_state else None)
         state.set_kb_state(
             kb.kb_id,
             rev,
             len(rows_now),
             sum(row["chunk_count"] for row in rows_now.values()),
-            profile.dim,
+            vector_dim,
         )
         state.commit()
         return report

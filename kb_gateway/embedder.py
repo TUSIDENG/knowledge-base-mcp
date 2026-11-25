@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import os
 import re
+import sys
 from pathlib import Path
 from typing import Protocol
 
@@ -92,6 +93,11 @@ class LocalEmbedder:
         try:
             from sentence_transformers import SentenceTransformer  # type: ignore[import-not-found]
         except ImportError as exc:  # pragma: no cover - 依赖可选安装
+            if getattr(sys, "frozen", False):
+                raise RuntimeError(
+                    "二进制版不含本地向量模型依赖：请把 embedding profile 改为 builtin 或 online，"
+                    "或改用 wheel 安装版（uv tool install kb-gateway）"
+                ) from exc
             raise RuntimeError(
                 "本地向量模型需要额外依赖：uv sync --extra local-models（或在 Web 管理面启动本地模型时自动安装）"
             ) from exc

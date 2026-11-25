@@ -2,7 +2,7 @@
 
 > 自建的多 Agent 共享知识库网关。用一套 MCP 协议，让 Cursor / Codex / OpenCode / Gemini 这些编码 Agent 共用同一份项目知识，并可单 Agent 直连开发、或由现成调度 Agent（OpenCode / Claude Code 原生 subagent）编排多个子代理并行开发。
 
-**当前状态：P0 已实现**。包含 uv 工程、`kb_registry.yaml` 解析、Markdown 解析分块、LanceDB 索引，以及 `kb_init_guide` / `kb_list` / `kb_search` / `kb_read` 四个 MCP 工具与 CLI。P1 起的 BM25、watcher、持久化队列、Web 管理面和提案尚未实现，设计见 `knowledge/spec/`。
+**当前状态：P0–P2 已实现**。包含 uv 工程、Registry、Markdown 分块、LanceDB 向量、SQLite BM25、RRF 混合检索、向量降级、watcher、Git hook、定时对账、持久化队列和 Web 索引状态；提供 `kb_init_guide` / `kb_list` / `kb_search` / `kb_read` / `kb_stat` / `kb_reindex` 六个 MCP 工具与 CLI。P3 起的提案、编排和模型/图片管理尚未实现，设计见 `knowledge/spec/`。
 
 ---
 
@@ -55,12 +55,12 @@ Worker(codex/opencode/gemini) ──MCP──▶ KB Gateway ──▶ 存储
                               Web 管理 UI + /api
 ```
 
-- **KB Gateway**：单实例 MCP + Web 服务，7 个工具（`kb_init_guide` / `kb_list` / `kb_search` / `kb_read` / `kb_write_candidate` / `kb_stat` / `kb_reindex`）
+- **KB Gateway**：单实例 MCP + Web 服务，当前 6 个工具；`kb_write_candidate` 属于 P3 规划
 - **初始化指导**：其他项目调用 `kb_init_guide` 即可获得目录、front matter、registry、首次索引与接入清单；工具本身不写文件
-- **检索链路**：授权裁剪 → front matter 过滤 → 向量召回（每库可关闭）→ 图片召回 → BM25 → RRF 融合 → 权威加权；向量不可用时明确降级
-- **图片/图表检索**：架构图、ER 图走 Chinese-CLIP 图片向量（`kb_<kb_id>__img` 独立表，与文本向量维度解耦），支持文本搜图与图搜图，caption 作为兜底
+- **检索链路**：front matter 过滤 → 向量召回（每库可关闭）+ SQLite BM25 → RRF 融合 → 权威加权；向量关闭、未就绪或运行不可用时明确降级
+- **图片/图表检索（P5 规划）**：架构图、ER 图走 Chinese-CLIP 图片向量，文本与图片表分离
 - **索引**：committed 内容走 Git 对象库（`git show <ref>:<path>`）；watcher、hook 和定时对账统一进入 SQLite 持久化队列，支持幂等、重试和重启恢复
-- **Web 管理**：新增和配置知识库、查看队列与索引版本、审查提案 diff、管理线上/本地向量模型
+- **Web 索引管理**：查看队列与索引版本、dirty/waiting_commit、错误，支持手动增量重建和失败重试；提案审查与模型管理属于后续阶段
 - **模型依赖**：uv 管理项目；线上模型零本地 ML 依赖，只有首次运行本地模型才安装 `local-models` extra 并下载模型
 - **并发隔离**：每个 Worker 一个独立 `git worktree`
 - **通信**：Worker 之间不直接对话，通过黑板读写同一 key 交换数据契约
@@ -81,19 +81,20 @@ knowledge-base-mcp/
 │   ├── decisions/                # ADR 与选型记录
 │   └── _draft/                   # 草稿区
 │
-└── (待建) 代码目录
+└── 代码目录
     ├── pyproject.toml + uv.lock   # uv 项目；local-models 为可选 extra
-    ├── kb_gateway/               # MCP + Web：registry / parser / indexer.queue / search / proposal / models
-    ├── orchestrator/             # 薄层编排（不自研 DAG）：worktree / blackboard / artifacts / merger
-    ├── workers/                  # WorkerAdapter + codex/opencode/gemini/claude 适配器
-    └── config/                   # kb_registry.yaml / agent_grants.yaml / orchestrator.yaml
+    ├── kb_gateway/               # registry / indexer / BM25 + RRF / automation / MCP + Web
+    ├── scripts/git_hooks/        # post-commit / post-merge 异步通知模板
+    ├── orchestrator/             # P4 规划：worktree / blackboard / artifacts / merger
+    ├── workers/                  # P4 规划：WorkerAdapter 与各 Agent 适配器
+    └── config/                   # kb_registry.yaml；授权与编排配置仍属后续阶段
 ```
 
 > 注意这个仓库自身的示范性：**它既是网关的代码工程，同时又是一个 `source_type: embedded` 的知识库**。`knowledge/` 目录随代码一起 Git 版本管理，改了设计文档和改代码走同一套评审。
 
 ---
 
-## 快速开始（P0）
+## 快速开始
 
 ```bash
 # 1. 基础安装（使用线上向量模型或内置占位模型；不安装本地机器学习依赖）
@@ -112,18 +113,25 @@ uv run kb-gateway reindex --config config/kb_registry.yaml --kb knowledge-base-m
 # 5. 查看索引状态与分区
 uv run kb-gateway list --config config/kb_registry.yaml --prefixes
 
-# 6. 启动 MCP 服务（常驻 HTTP，客户端用 url 连接 http://127.0.0.1:8787/mcp）
+# 6. 启动 MCP + Web + watcher + 队列消费者（客户端连接 http://127.0.0.1:8787/mcp）
 uv run kb-gateway serve --config config/kb_registry.yaml --transport streamable-http --host 127.0.0.1 --port 8787
 
-#   由客户端拉起进程时改用：--transport stdio
+#   Web 索引状态：http://127.0.0.1:8787/
+#   由客户端拉起进程时改用 --transport stdio；stdio 需要后台索引时追加 --watch
+
+# 7. 为内嵌 Git 仓库安装异步通知 hook（只通知，不阻塞提交）
+uv run kb-gateway hooks install --config config/kb_registry.yaml --kb knowledge-base-mcp --url http://127.0.0.1:8787
+
+# 8. 查看持久化任务；失败任务用 jobs retry <job_id> 重试
+uv run kb-gateway jobs list --config config/kb_registry.yaml --kb knowledge-base-mcp
 
 # 仅当准备运行本地向量模型时才安装；纯线上模式不需要
 uv sync --extra local-models
 ```
 
-P0 只做向量检索：`kb_search` 的 `effective_mode` 恒为 `vector`，请求 `hybrid`/`bm25` 会返回 `degraded_reason`。向量化默认使用 `type: builtin` 的离线哈希占位模型，仅用于冒烟，生产请配置 `online` 或 `local`；关闭 `vector_enabled` 的库在 P0 暂不可检索。
+`kb_search` 默认使用 `mode=hybrid`，向量与 BM25 经 RRF 融合。`vector_enabled=false` 时仍建立 SQLite 全文索引且不调用 Embedder，hybrid 自动降级为 BM25；向量补建未完成时返回 `vector_not_ready`。向量化默认使用 `type: builtin` 的离线哈希占位模型，仅用于冒烟，生产请配置 `online` 或 `local`。
 
-> P1+ 待实现：BM25 + RRF、watcher 与 Git hook、SQLite 持久化队列、HTTP 单实例与 Web 管理面（`http://127.0.0.1:8765/`，知识库/向量模型/索引进度/提案审查）、`kb_stat` 与 `doctor`。
+HTTP 服务默认启用 1 秒轮询 watcher、5 秒去抖和 15 分钟定时对账；Git 未提交修改只标记 `dirty/waiting_commit`，提交后由 hook 或对账入队。P3+ 待实现：提案与审计、Agent 编排、模型代次管理、图片向量和 `doctor`。
 
 最小可用配置：
 
@@ -155,13 +163,30 @@ knowledge_bases:
 
 ---
 
+## 打包与分发（跨平台）
+
+提供两种形态，代码与依赖完全一致：
+
+| 形态 | 命令 | 产物 |
+|---|---|---|
+| wheel（首选） | `uv build` → `uv tool install dist/kb_gateway-*.whl` | 三平台通用，目标机需有 uv |
+| 二进制 | `uv run --no-project python packaging/build.py` | `dist/kb-gateway-<版本>-<平台>.zip`（Windows）/ `.tar.gz`（macOS/Linux） |
+
+- 二进制用 **PyInstaller onedir** 构建（[packaging/kb-gateway.spec](packaging/kb-gateway.spec)），必须在目标系统上构建，不能交叉编译；CI 见 [.github/workflows/release.yml](.github/workflows/release.yml)，推送 `v*` tag 触发 windows-x64 / macos-arm64 / macos-x64 / linux-x64 四平台矩阵，产物与 SHA256 一起发布到 GitHub Release。
+- 解压后直接运行：`kb-gateway serve --config <注册表绝对路径> --transport stdio`；HTTP 常驻用 `--transport streamable-http --port 8787`。MCP 客户端拉起进程时，命令填解压目录下的绝对路径。
+- 冻结版不含本地向量模型：`embedding` profile 只能用 `builtin` 或 `online`；需要 `local` 请改用 wheel 安装版。
+- 配置与数据都在包外：注册表走 `--config` / `KB_CONFIG`（默认 `~/.kb-gateway/kb_registry.yaml`），索引数据默认 `~/.kb-gateway/data`。
+- 体积主要来自 LanceDB 原生扩展与 pyarrow，解压后约 350–450 MB 属正常；Linux 产物要求 glibc ≥ 2.35（由构建机决定），macOS 未签名产物首次运行需 `xattr -dr com.apple.quarantine`。
+
+---
+
 ## 分阶段计划
 
 | 阶段 | 范围 | 验收 |
 |---|---|---|
-| **P0** | uv 项目 + registry + Markdown 分块 + LanceDB + `kb_search`/`kb_read`/`kb_list` + `kb_init_guide` | Cursor 能检索并溯源；其他项目仅凭工具即可获得完整建库清单 |
-| **P1** | BM25 + RRF + front matter 过滤 + 每库 `vector_enabled` 与明确降级 | 搜字段命中映射行；关闭向量仍可 BM25 检索且不产生向量任务 |
-| **P2** | git-object + watcher + hook + 定时对账 + SQLite 持久化队列 + Web 索引状态 | 提交后 30 秒内入队；重复事件幂等；hook 缺失可收敛；重启恢复任务 |
+| **P0（已实现）** | uv 项目 + registry + Markdown 分块 + LanceDB + `kb_search`/`kb_read`/`kb_list` + `kb_init_guide` | Cursor 能检索并溯源；其他项目仅凭工具即可获得完整建库清单 |
+| **P1（已实现）** | SQLite BM25 + RRF + front matter 过滤 + 每库 `vector_enabled` 与明确降级 | 搜字段命中映射行；关闭向量仍可 BM25 检索且不产生向量任务 |
+| **P2（已实现）** | git-object + watcher + hook + 定时对账 + SQLite 持久化队列 + Web 索引状态 | 提交后 30 秒内入队；重复事件幂等；hook 缺失可收敛；重启恢复任务 |
 | **P3** | 提案 + base_version + 审计 + Web 知识库配置与提案 diff 审查 | 并发提案后者标 stale；Web 不能批准 stale，可新增和配置知识库 |
 | **P4** | 现成 Agent 作调度器（OpenCode / Claude Code 原生 subagent）+ worktree 分配 + 黑板 + 产物合并 | 调度 Agent 自行拆解并派发子代理，各自在独立 worktree 工作，产物可合并 |
 | **P5** | Web 线上/本地模型管理、按需 local-models、模型代次切换 + 产出归档/ADR + 图片向量（架构图 / ER 图） | 基础安装无 ML 依赖；本地模型全程可观测；切换不混维度；文本与图片可分别重建；知识流转闭环可运行 |

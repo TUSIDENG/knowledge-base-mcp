@@ -22,6 +22,7 @@ htmlcov/
 # Virtual environments
 .venv/
 venv/
+.packenv/
 
 # Local environment and secrets
 .env
