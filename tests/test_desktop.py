@@ -81,6 +81,67 @@ def test_autostart_command_frozen_uses_executable(monkeypatch) -> None:
     assert desktop.autostart_command() == ["C:/apps/kb-gateway-desktop.exe", "--autostart"]
 
 
+def test_default_config_path_honors_env(monkeypatch, tmp_path) -> None:
+    """KB_CONFIG 优先于自动推断。"""
+    target = tmp_path / "custom.yaml"
+    monkeypatch.setenv("KB_CONFIG", str(target))
+    assert desktop.default_config_path() == target
+
+
+def test_preferred_config_round_trip(monkeypatch, tmp_path) -> None:
+    """桌面选择过的注册表路径会被记住。"""
+    monkeypatch.setenv("KB_STATE_DIR", str(tmp_path / "state"))
+    target = tmp_path / "kb_registry.yaml"
+    target.write_text("version: 1\n", encoding="utf-8")
+
+    desktop.save_preferred_config(target)
+
+    assert desktop.load_preferred_config() == target
+    assert (tmp_path / "state" / "settings.json").exists()
+
+
+def test_load_preferred_config_ignores_missing_saved(monkeypatch, tmp_path) -> None:
+    """记住的路径被删除后应回退到自动推断，而不是继续使用失效路径。"""
+    monkeypatch.setenv("KB_STATE_DIR", str(tmp_path / "state"))
+    monkeypatch.setenv("KB_CONFIG", str(tmp_path / "env.yaml"))
+    desktop.save_preferred_config(tmp_path / "gone.yaml")
+
+    assert desktop.load_preferred_config() == tmp_path / "env.yaml"
+
+
+def test_ensure_registry_creates_missing(tmp_path) -> None:
+    """没有注册表时应自动生成模板，再次调用不再重复创建。"""
+    target = tmp_path / "kb_registry.yaml"
+
+    path, created = desktop.ensure_registry(target)
+    assert created is True
+    assert path == target
+    assert "version: 1" in target.read_text(encoding="utf-8")
+
+    _same, created_again = desktop.ensure_registry(target)
+    assert created_again is False
+
+
+def test_initialize_registry_creates_template(tmp_path) -> None:
+    """生成模板命令可复用，并在已存在时拒绝覆盖。"""
+    from kb_gateway.cli import initialize_registry
+
+    target = tmp_path / "kb_registry.yaml"
+    result = initialize_registry(str(target))
+    assert result["created"] == str(target)
+    assert "version: 1" in target.read_text(encoding="utf-8")
+    assert "error" in initialize_registry(str(target))
+
+
+def test_start_failure_reports_exit_code(monkeypatch, tmp_path) -> None:
+    """注册表缺失时应快速失败，并把退出码反馈到界面。"""
+    monkeypatch.setenv("KB_STATE_DIR", str(tmp_path / "state"))
+    controller = desktop.ServiceController(config=str(tmp_path / "missing.yaml"), port=8798)
+    with pytest.raises(RuntimeError) as excinfo:
+        controller.start()
+    assert "退出码" in str(excinfo.value)
+
+
 @pytest.mark.skipif(sys.platform != "win32", reason="仅验证 Windows 注册表实现")
 def test_windows_autostart_round_trip(monkeypatch) -> None:
     """Windows 登录自启的写入、查询与删除走当前用户 Run 键。"""

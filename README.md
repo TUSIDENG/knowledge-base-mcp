@@ -178,7 +178,8 @@ knowledge_bases:
 - 同一解压目录产出两个程序：
   - **`kb-gateway`**：命令行版，保留全部子命令与 stdio 传输，供 MCP 客户端拉起；
   - **`kb-gateway-desktop`**：桌面控制台，双击打开窗口，无需命令行。
-- 桌面版提供：查看服务状态与各知识库索引信息、启动/停止 MCP 服务、浏览器打开 Web 面板、启用/取消登录自启、为选中知识库安装 Git hooks。关闭窗口不会停止后台服务，只有点“停止 MCP 服务”才会结束进程；Web 面板由服务提供，随服务启停。
+- 桌面版提供：查看服务状态与各知识库索引信息、启动/停止 MCP 服务、浏览器打开 Web 面板、启用/取消登录自启、选择或生成注册表、安装 Git hooks。关闭窗口不会停止后台服务，只有点“停止 MCP 服务”才会结束进程；Web 面板由服务提供，随服务启停。首次启动若找不到注册表，会自动在 `~/.kb-gateway/kb_registry.yaml` 生成模板，并在日志中提示补充 `knowledge_bases`。
+- 注册表默认放用户目录（`~/.kb-gateway/kb_registry.yaml`）：安装目录可能只读，升级或覆盖解压也不会丢失配置。若程序目录或当前目录已存在 `config/kb_registry.yaml`，桌面版会优先复用它，但你手动选择的路径会被记住。
 - 登录自启按当前用户安装：Windows 写入 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`，macOS 写入 `~/Library/LaunchAgents`，Linux 写入 `~/.config/autostart`。自启模式会打开窗口并自动启动服务。
 - 冻结版不含本地向量模型：`embedding` profile 只能用 `builtin` 或 `online`；需要 `local` 请改用 wheel 安装版。
 - 配置与数据都在包外：注册表走 `--config` / `KB_CONFIG`（默认 `~/.kb-gateway/kb_registry.yaml`），索引数据默认 `~/.kb-gateway/data`，桌面版 PID 与日志在 `~/.kb-gateway/desktop`。

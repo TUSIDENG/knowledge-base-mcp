@@ -37,6 +37,86 @@ def state_dir() -> Path:
     return Path(root).expanduser() if root else Path.home() / ".kb-gateway" / "desktop"
 
 
+def default_config_path() -> Path:
+    """推断注册表路径：``KB_CONFIG`` → 用户目录 → 程序旁边的 config 目录。
+
+    Returns:
+        最可能存在的注册表路径；都不存在时返回用户目录下的默认位置。
+    """
+    env = os.environ.get("KB_CONFIG")
+    if env:
+        return Path(env).expanduser()
+    home_config = Path.home() / ".kb-gateway" / "kb_registry.yaml"
+    if home_config.exists():
+        return home_config
+    candidates = [Path.cwd() / "config" / "kb_registry.yaml"]
+    if getattr(sys, "frozen", False):
+        candidates.append(Path(sys.executable).resolve().parent / "config" / "kb_registry.yaml")
+    for candidate in candidates:
+        if candidate.exists():
+            return candidate
+    return home_config
+
+
+def _settings_path() -> Path:
+    """返回桌面控制台的偏好设置文件路径。"""
+    return state_dir() / "settings.json"
+
+
+def load_preferred_config() -> Path:
+    """读取上次选用的注册表路径，不存在或未保存过则回退到自动推断。
+
+    Returns:
+        注册表路径。
+    """
+    try:
+        data = json.loads(_settings_path().read_text(encoding="utf-8"))
+        saved = str(data.get("config") or "").strip()
+        if saved:
+            path = Path(saved).expanduser()
+            if path.exists():
+                return path
+    except (OSError, json.JSONDecodeError):
+        pass
+    return default_config_path()
+
+
+def ensure_registry(path: Path) -> tuple[Path, bool]:
+    """确保注册表存在；缺失时在用户目录生成模板。
+
+    Args:
+        path: 期望使用的注册表路径。
+
+    Returns:
+        ``(实际路径, 是否新建)``；写入失败时抛出 OSError。
+    """
+    if path.exists():
+        return path, False
+    from .cli import initialize_registry
+
+    result = initialize_registry(str(path), force=False)
+    if "created" not in result:
+        raise OSError(str(result.get("error") or f"无法创建注册表：{path}"))
+    return path, True
+
+
+def save_preferred_config(path: Path) -> None:
+    """记住用户选用的注册表路径。
+
+    Args:
+        path: 注册表路径。
+
+    Raises:
+        OSError: 状态目录不可写。
+    """
+    state_dir().mkdir(parents=True, exist_ok=True)
+    _settings_path().write_text(
+        json.dumps({"config": str(path)}, ensure_ascii=False, indent=2) + "\n",
+        encoding="utf-8",
+    )
+
+
+
 def _get_json(url: str, timeout: float = 1.0) -> dict[str, Any] | None:
     """读取 JSON 接口，网络或解析失败时返回 None。
 
@@ -127,9 +207,26 @@ class ServiceController:
                 return f"服务已启动：{self.base_url}/"
             code = self._process.poll()
             if code is not None:
-                raise RuntimeError(f"服务启动后立即退出（退出码 {code}），详见 {self._log_file}")
+                tail = self._log_tail()
+                detail = f"\n{tail}" if tail else ""
+                raise RuntimeError(f"服务启动后立即退出（退出码 {code}）{detail}")
             time.sleep(0.2)
         raise RuntimeError(f"服务在 30 秒内未就绪，详见 {self._log_file}")
+
+    def _log_tail(self, lines: int = 6) -> str:
+        """读取服务日志末尾若干行，用于在界面直接展示启动失败原因。
+
+        Args:
+            lines: 需要返回的最大行数。
+
+        Returns:
+            日志末尾文本；文件不存在时为空串。
+        """
+        try:
+            content = self._log_file.read_text(encoding="utf-8", errors="replace").splitlines()
+        except OSError:
+            return ""
+        return "\n".join(content[-lines:])
 
     def stop(self) -> str:
         """停止后台服务，优先结束自建进程，其次按端口定位占用进程。
@@ -342,6 +439,7 @@ class DesktopApp:
         self.controller = controller
         self._kb_ids: list[str] = []
         self._busy = False
+        self.config_var = tk.StringVar(value=str(controller.config or default_config_path()))
         root.title(APP_NAME)
         root.geometry("880x560")
         root.minsize(760, 480)
@@ -368,6 +466,14 @@ class DesktopApp:
         self.stop_button.pack(side="left", padx=8)
         ttk.Button(controls, text="打开 Web 面板", command=self._open_panel).pack(side="left")
         ttk.Label(controls, text="（Web 面板随服务启停）", foreground="#6b7280").pack(side="left", padx=8)
+
+        options = ttk.LabelFrame(self.root, text="注册表", padding=(12, 8))
+        options.pack(fill="x", padx=16, pady=(0, 8))
+        ttk.Entry(options, textvariable=self.config_var).pack(side="left", fill="x", expand=True)
+        ttk.Button(options, text="应用", command=self._apply_config).pack(side="left", padx=6)
+        ttk.Button(options, text="浏览…", command=self._browse_config).pack(side="left")
+        ttk.Button(options, text="生成模板", command=self._init_config).pack(side="left", padx=6)
+        ttk.Button(options, text="编辑", command=self._open_config).pack(side="left")
 
         options = ttk.LabelFrame(self.root, text="常驻与仓库集成", padding=(12, 8))
         options.pack(fill="x", padx=16, pady=(0, 8))
@@ -425,10 +531,80 @@ class DesktopApp:
             self.kb_box["values"] = self._kb_ids
             if self._kb_ids:
                 self.kb_var.set(self._kb_ids[0])
+            else:
+                self.kb_var.set("")
+                self._log(f"注册表已就绪但没有知识库：请点击“编辑”补充 {self.controller.config} 的 knowledge_bases")
         except Exception as exc:  # noqa: BLE001 - 配置问题只需展示，不应让窗口崩溃
             self._kb_ids = []
+            self.kb_box["values"] = []
+            self.kb_var.set("")
             self._log(f"读取注册表失败：{exc}")
-            self.url_var.set("未找到可用注册表")
+
+    def _browse_config(self) -> None:
+        """选择已有的注册表文件并立即应用。"""
+        from tkinter import filedialog
+
+        current = Path(self.config_var.get().strip() or str(default_config_path())).expanduser()
+        start = current.parent if current.parent.exists() else Path.home()
+        chosen = filedialog.askopenfilename(
+            title="选择知识库注册表",
+            initialdir=str(start),
+            filetypes=[("YAML 注册表", "*.yaml *.yml"), ("所有文件", "*.*")],
+        )
+        if chosen:
+            self.config_var.set(chosen)
+            self._apply_config()
+
+    def _apply_config(self) -> None:
+        """校验并应用当前输入的注册表路径，同时记住选择。"""
+        path = Path(self.config_var.get().strip() or str(default_config_path())).expanduser()
+        if not path.exists():
+            messagebox.showerror("注册表不存在", f"{path}\n请选择已有注册表，或点击“生成模板”。")
+            return
+        self.controller.config = str(path)
+        self.config_var.set(str(path))
+        try:
+            save_preferred_config(path)
+        except OSError as exc:
+            self._log(f"保存注册表偏好失败：{exc}")
+        self._load_kb_ids()
+        self.refresh(schedule=False)
+        self._log(f"已使用注册表：{path}（{len(self._kb_ids)} 个知识库）")
+
+    def _open_config(self) -> None:
+        """用系统默认程序打开当前注册表，便于补充 knowledge_bases。"""
+        path = Path(self.config_var.get().strip() or str(default_config_path())).expanduser()
+        if not path.exists():
+            messagebox.showerror("注册表不存在", f"{path}\n请先生成模板或选择已有注册表。")
+            return
+        try:
+            if os.name == "nt":
+                os.startfile(path)  # type: ignore[attr-defined]
+            elif sys.platform == "darwin":
+                subprocess.run(["open", str(path)], check=False)
+            else:
+                subprocess.run(["xdg-open", str(path)], check=False)
+            self._log(f"已打开注册表：{path}")
+        except OSError as exc:
+            self._log(f"打开注册表失败：{exc}")
+
+    def _init_config(self) -> None:
+        """在当前位置生成注册表模板，便于首次使用。"""
+        path = Path(self.config_var.get().strip() or str(default_config_path())).expanduser()
+        if path.exists() and not messagebox.askyesno("覆盖注册表", f"{path} 已存在，是否覆盖？"):
+            return
+        try:
+            from .cli import initialize_registry
+
+            result = initialize_registry(str(path), force=True)
+            if "error" in result:
+                self._log(str(result["error"]))
+                return
+            self._log(f"已生成注册表模板：{result['created']}（请补充 knowledge_bases）")
+            self.config_var.set(str(path))
+            self._apply_config()
+        except Exception as exc:  # noqa: BLE001 - 写入失败直接提示
+            self._log(f"生成注册表模板失败：{exc}")
 
     def _run_async(self, action: Callable[[], str]) -> None:
         """在后台线程执行耗时操作，避免阻塞界面。
@@ -597,12 +773,22 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--no-start", action="store_true", help="自启模式下不自动启动服务，仅打开窗口")
     args = parser.parse_args(argv)
 
-    if args.config:
-        os.environ["KB_CONFIG"] = str(Path(args.config).expanduser())
+    config = Path(args.config).expanduser() if args.config else load_preferred_config()
+    created = False
+    create_error = ""
+    try:
+        config, created = ensure_registry(config)
+    except OSError as exc:
+        create_error = str(exc)
+    os.environ["KB_CONFIG"] = str(config)
 
     root = tk.Tk()
-    controller = ServiceController(config=args.config, port=args.port)
+    controller = ServiceController(config=str(config), port=args.port)
     app = DesktopApp(root, controller)
+    if created:
+        app._log(f"未检测到注册表，已自动生成模板：{config}")
+    if create_error:
+        app._log(f"自动生成注册表失败：{create_error}")
     if args.autostart and not args.no_start:
         root.after(300, app._start)
     root.mainloop()

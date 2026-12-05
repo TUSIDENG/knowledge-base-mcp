@@ -33,15 +33,39 @@ def _print(payload: object) -> None:
     print(json.dumps(payload, ensure_ascii=False, indent=2))
 
 
-def _cmd_init(args: argparse.Namespace) -> int:
-    target = Path(args.config).expanduser() if args.config else registry_file()
-    if target.exists() and not args.force:
-        _print({"error": f"注册表已存在：{target}（加 --force 覆盖）"})
-        return 1
+def initialize_registry(config: str | None = None, force: bool = False) -> dict[str, object]:
+    """生成注册表模板文件。
+
+    Args:
+        config: 目标路径；为 None 时使用 ``KB_CONFIG`` 或默认位置。
+        force: 目标已存在时是否覆盖。
+
+    Returns:
+        包含 ``created`` 路径的字典；目标已存在且未强制覆盖时返回 ``error``。
+
+    Raises:
+        OSError: 目录或文件无法写入。
+    """
+    target = Path(config).expanduser() if config else registry_file()
+    if target.exists() and not force:
+        return {"error": f"注册表已存在：{target}（加 --force 覆盖）"}
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(INIT_TEMPLATE, encoding="utf-8")
-    _print({"created": str(target)})
-    return 0
+    return {"created": str(target)}
+
+
+def _cmd_init(args: argparse.Namespace) -> int:
+    """执行注册表初始化命令并输出结果。
+
+    Args:
+        args: 包含 config 与 force 的 CLI 参数。
+
+    Returns:
+        进程退出码。
+    """
+    result = initialize_registry(args.config, force=args.force)
+    _print(result)
+    return 0 if "created" in result else 1
 
 
 def _cmd_kb_add(args: argparse.Namespace) -> int:
