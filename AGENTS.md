@@ -57,3 +57,9 @@ export async function searchChunks(kbId: string, prefixes?: string[]): Promise<C
 - 不提交本机路径、密钥、真实注册表（`config/kb_registry.yaml` 已忽略）。
 - 新增文件必须是 UTF-8 无 BOM、LF 换行。
 - 修改行为时同步更新 `README.md` 与 `knowledge/` 下对应文档。
+
+## 5. 临时文件与清理
+
+- 删除临时文件、构建产物、调试日志时一律**硬删除**，不要移入回收站。
+- 使用永久删除的方式：Python `Path.unlink()` / `shutil.rmtree()`，或 Windows `Remove-Item -Force`、macOS/Linux `rm -rf`；禁止调用任何“移至回收站 / Trash”的接口或封装。
+- 清理属于附属操作：失败时记录原因并继续主流程，不要因为无法删除而中断任务。
