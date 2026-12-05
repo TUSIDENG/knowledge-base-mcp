@@ -17,6 +17,8 @@ INSTRUCTIONS = (
     "本服务提供共享知识库的检索能力。step1 先调用 kb_list 确认 kb_id 与可检索分区；"
     "step2 用 kb_search 带 kb_id + prefixes 做窄范围检索；step3 用 kb_read 按 path 或 doc_id 取原文。"
     "结果中的 git_ref 是溯源依据，回答时请引用 path 与 heading。"
+    "需要提交后自动触发索引时，先调用 kb_hooks_template 获取脚本内容与目标路径，"
+    "再由 Agent 以 LF 换行写入本地仓库的 .git/hooks。"
 )
 
 mcp = MCPServer("kb-gateway", version="0.1.0", instructions=INSTRUCTIONS)
@@ -73,6 +75,12 @@ def kb_init_guide(
 ) -> dict[str, Any]:
     """返回创建知识库的完整指引与模板（不写文件）；check=true 时只读校验指定仓库。"""
     return _run(lambda ctx: tools.kb_init_guide(ctx, source_type, repo, knowledge_root, check))
+
+
+@mcp.tool()
+def kb_hooks_template(kb_id: str, url: str = "http://127.0.0.1:8787") -> dict[str, Any]:
+    """返回 post-commit / post-merge 脚本内容与目标路径（不写文件），由 Agent 写入本地仓库。"""
+    return _run(lambda ctx: tools.kb_hooks_template(ctx, kb_id, url))
 
 
 @mcp.tool()

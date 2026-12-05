@@ -13,7 +13,7 @@ import pytest
 import yaml
 from starlette.testclient import TestClient
 
-from kb_gateway import cli
+from kb_gateway import cli, tools
 from kb_gateway.automation import AutomationService
 from kb_gateway.automation_store import AutomationStore
 from kb_gateway.indexer import IndexReport
@@ -290,23 +290,30 @@ def test_git_dirty_waits_for_commit_and_reconcile_converges(context_factory) -> 
 
 def test_hook_install_and_offline_exit(context_factory, capsys: pytest.CaptureFixture[str], tmp_path: Path) -> None:
     """hook 安装兼容 worktree，脚本只通知且服务不可用时仍以零退出。"""
-    _, repo, config = context_factory(mode="git-object", name="hook-repo")
+    ctx, repo, config = context_factory(mode="git-object", name="hook-repo")
     exit_code = cli.main(
         ["--config", str(config), "hooks", "install", "--kb", "demo", "--url", "http://127.0.0.1:1"]
     )
     assert exit_code == 0
     capsys.readouterr()
-    hooks_dir = cli._git_hooks_dir(repo)
+    hooks_dir = tools.git_hooks_dir(repo)
     for name in ("post-commit", "post-merge"):
         content = (hooks_dir / name).read_text(encoding="utf-8")
         assert "KB_ID=demo" in content
         assert "git-object" in content and "full" in content
         assert "kb-gateway reindex" not in content
 
+    plan = tools.kb_hooks_template(ctx, "demo", "http://127.0.0.1:1/")
+    assert plan["hooks_dir"] == str(hooks_dir)
+    assert plan["url"] == "http://127.0.0.1:1"
+    assert {item["name"] for item in plan["files"]} == {"post-commit", "post-merge"}
+    for item in plan["files"]:
+        assert item["content"] == (hooks_dir / item["name"]).read_text(encoding="utf-8")
+
     worktree = tmp_path / "linked-worktree"
     _git(repo, "worktree", "add", "-b", "feature", str(worktree))
     assert (worktree / ".git").is_file()
-    assert cli._git_hooks_dir(worktree) == hooks_dir
+    assert tools.git_hooks_dir(worktree) == hooks_dir
 
     (repo / "knowledge" / "index.md").write_text("# 触发离线 hook\n", encoding="utf-8")
     _git(repo, "add", "knowledge/index.md")
@@ -330,6 +337,15 @@ def test_hook_install_and_offline_exit(context_factory, capsys: pytest.CaptureFi
     )
     assert completed.returncode == 0
     assert "服务暂不可用" in completed.stdout + completed.stderr
+
+
+def test_hooks_template_rejects_bad_input(context_factory) -> None:
+    """模板工具只接受已注册知识库与 http(s) 地址。"""
+    ctx, _, _ = context_factory(mode="git-object", name="hook-errors")
+    with pytest.raises(ValueError):
+        tools.kb_hooks_template(ctx, "demo", "ftp://127.0.0.1:8787")
+    with pytest.raises(KeyError):
+        tools.kb_hooks_template(ctx, "missing")
 
 
 def test_cli_jobs_list_and_retry(context_factory, capsys: pytest.CaptureFixture[str]) -> None:

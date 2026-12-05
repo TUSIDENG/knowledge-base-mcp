@@ -20,6 +20,7 @@ local-models = [
 
 [project.scripts]
 kb-gateway = "kb_gateway.cli:main"
+kb-gateway-desktop = "kb_gateway.desktop:main"
 
 [dependency-groups]
 dev = ["pytest>=8.0.0"]

@@ -5,16 +5,14 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import shlex
 import stat
-import subprocess
 import sys
 from pathlib import Path
 
 from .automation_store import AutomationStore
 from .indexer import index_kb
 from .registry import load_raw, load_registry, registry_file, save_raw
-from .tools import kb_list
+from .tools import HOOK_FILES, git_hooks_dir, kb_list, render_hook_script
 
 INIT_TEMPLATE = """version: 1
 embedding:
@@ -142,34 +140,42 @@ def _cmd_jobs_retry(args: argparse.Namespace) -> int:
     return 0
 
 
-def _git_hooks_dir(repo: Path) -> Path:
-    """通过 Git 解析 hooks 路径，兼容 .git 为文件的 worktree。
+def install_git_hooks(config: str | None, kb_id: str, url: str) -> dict[str, object]:
+    """安装只发 HTTP 通知的 post-commit 与 post-merge 脚本。
 
     Args:
-        repo: 注册表中的主仓库路径。
+        config: 注册表路径；为 None 时使用默认位置或 ``KB_CONFIG``。
+        kb_id: 目标知识库标识。
+        url: 网关地址，例如 ``http://127.0.0.1:8787``。
 
     Returns:
-        实际 hooks 目录。
+        包含 kb_id、url 与已安装文件路径的字典。
 
     Raises:
-        RuntimeError: Git 无法解析仓库。
+        ValueError: URL 协议不受支持。
+        FileNotFoundError: 找不到 hooks 模板。
+        RuntimeError: 仓库不是 Git 仓库。
     """
-    completed = subprocess.run(
-        ["git", "-C", str(repo), "rev-parse", "--git-path", "hooks"],
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        check=False,
-    )
-    if completed.returncode != 0:
-        raise RuntimeError(f"无法解析 Git hooks 路径：{completed.stderr.strip()}")
-    path = Path(completed.stdout.strip())
-    return (path if path.is_absolute() else repo / path).resolve()
+    ctx = load_registry(config)
+    kb = ctx.kb(kb_id)
+    url = url.rstrip("/")
+    if not url.startswith(("http://", "https://")):
+        raise ValueError("--url 必须是 http:// 或 https:// 地址")
+    repo = ctx.repo_path(kb)
+    hooks_dir = git_hooks_dir(repo)
+    hooks_dir.mkdir(parents=True, exist_ok=True)
+    content = render_hook_script(kb.kb_id, url)
+    installed = []
+    for name in HOOK_FILES:
+        target = hooks_dir / name
+        target.write_text(content, encoding="utf-8", newline="\n")
+        target.chmod(target.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+        installed.append(str(target))
+    return {"kb_id": kb.kb_id, "url": url, "installed": installed}
 
 
 def _cmd_hooks_install(args: argparse.Namespace) -> int:
-    """安装只发 HTTP 通知的 post-commit 与 post-merge 脚本。
+    """执行 hooks 安装命令并输出结果。
 
     Args:
         args: 包含 kb、url 和 config 的 CLI 参数。
@@ -177,25 +183,7 @@ def _cmd_hooks_install(args: argparse.Namespace) -> int:
     Returns:
         进程退出码。
     """
-    ctx = load_registry(args.config)
-    kb = ctx.kb(args.kb)
-    url = args.url.rstrip("/")
-    if not url.startswith(("http://", "https://")):
-        raise ValueError("--url 必须是 http:// 或 https:// 地址")
-    repo = ctx.repo_path(kb)
-    hooks_dir = _git_hooks_dir(repo)
-    hooks_dir.mkdir(parents=True, exist_ok=True)
-    template = (Path(__file__).resolve().parent.parent / "scripts" / "git_hooks" / "post-commit").read_text(
-        encoding="utf-8"
-    )
-    content = template.replace("__KB_ID__", shlex.quote(kb.kb_id)).replace("__GATEWAY_URL__", shlex.quote(url))
-    installed = []
-    for name in ("post-commit", "post-merge"):
-        target = hooks_dir / name
-        target.write_text(content, encoding="utf-8", newline="\n")
-        target.chmod(target.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
-        installed.append(str(target))
-    _print({"kb_id": kb.kb_id, "url": url, "installed": installed})
+    _print(install_git_hooks(args.config, args.kb, args.url))
     return 0
 
 

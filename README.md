@@ -2,7 +2,7 @@
 
 > 自建的多 Agent 共享知识库网关。用一套 MCP 协议，让 Cursor / Codex / OpenCode / Gemini 这些编码 Agent 共用同一份项目知识，并可单 Agent 直连开发、或由现成调度 Agent（OpenCode / Claude Code 原生 subagent）编排多个子代理并行开发。
 
-**当前状态：P0–P2 已实现**。包含 uv 工程、Registry、Markdown 分块、LanceDB 向量、SQLite BM25、RRF 混合检索、向量降级、watcher、Git hook、定时对账、持久化队列和 Web 索引状态；提供 `kb_init_guide` / `kb_list` / `kb_search` / `kb_read` / `kb_stat` / `kb_reindex` 六个 MCP 工具与 CLI。P3 起的提案、编排和模型/图片管理尚未实现，设计见 `knowledge/spec/`。
+**当前状态：P0–P2 已实现**。包含 uv 工程、Registry、Markdown 分块、LanceDB 向量、SQLite BM25、RRF 混合检索、向量降级、watcher、Git hook、定时对账、持久化队列和 Web 索引状态；提供 `kb_init_guide` / `kb_hooks_template` / `kb_list` / `kb_search` / `kb_read` / `kb_stat` / `kb_reindex` 七个 MCP 工具与 CLI。P3 起的提案、编排和模型/图片管理尚未实现，设计见 `knowledge/spec/`。
 
 ---
 
@@ -55,8 +55,9 @@ Worker(codex/opencode/gemini) ──MCP──▶ KB Gateway ──▶ 存储
                               Web 管理 UI + /api
 ```
 
-- **KB Gateway**：单实例 MCP + Web 服务，当前 6 个工具；`kb_write_candidate` 属于 P3 规划
+- **KB Gateway**：单实例 MCP + Web 服务，当前 7 个工具；`kb_write_candidate` 属于 P3 规划
 - **初始化指导**：其他项目调用 `kb_init_guide` 即可获得目录、front matter、registry、首次索引与接入清单；工具本身不写文件
+- **Hook 模板**：其他项目调用 `kb_hooks_template` 即可拿到渲染好的 `post-commit` / `post-merge` 内容与目标路径，由 Agent 以 LF 写入本地 `.git/hooks`；工具本身不写文件
 - **检索链路**：front matter 过滤 → 向量召回（每库可关闭）+ SQLite BM25 → RRF 融合 → 权威加权；向量关闭、未就绪或运行不可用时明确降级
 - **图片/图表检索（P5 规划）**：架构图、ER 图走 Chinese-CLIP 图片向量，文本与图片表分离
 - **索引**：committed 内容走 Git 对象库（`git show <ref>:<path>`）；watcher、hook 和定时对账统一进入 SQLite 持久化队列，支持幂等、重试和重启恢复
@@ -120,6 +121,7 @@ uv run kb-gateway serve --config config/kb_registry.yaml --transport streamable-
 #   由客户端拉起进程时改用 --transport stdio；stdio 需要后台索引时追加 --watch
 
 # 7. 为内嵌 Git 仓库安装异步通知 hook（只通知，不阻塞提交）
+#    其他项目的 Agent 可改用 MCP 工具 kb_hooks_template 获取脚本后自行写入 .git/hooks
 uv run kb-gateway hooks install --config config/kb_registry.yaml --kb knowledge-base-mcp --url http://127.0.0.1:8787
 
 # 8. 查看持久化任务；失败任务用 jobs retry <job_id> 重试
@@ -173,10 +175,14 @@ knowledge_bases:
 | 二进制 | `uv run --no-project python packaging/build.py` | `dist/kb-gateway-<版本>-<平台>.zip`（Windows）/ `.tar.gz`（macOS/Linux） |
 
 - 二进制用 **PyInstaller onedir** 构建（[packaging/kb-gateway.spec](packaging/kb-gateway.spec)），必须在目标系统上构建，不能交叉编译；CI 见 [.github/workflows/release.yml](.github/workflows/release.yml)，推送 `v*` tag 触发 windows-x64 / macos-arm64 / macos-x64 / linux-x64 四平台矩阵，产物与 SHA256 一起发布到 GitHub Release。
-- 解压后直接运行：`kb-gateway serve --config <注册表绝对路径> --transport stdio`；HTTP 常驻用 `--transport streamable-http --port 8787`。MCP 客户端拉起进程时，命令填解压目录下的绝对路径。
+- 同一解压目录产出两个程序：
+  - **`kb-gateway`**：命令行版，保留全部子命令与 stdio 传输，供 MCP 客户端拉起；
+  - **`kb-gateway-desktop`**：桌面控制台，双击打开窗口，无需命令行。
+- 桌面版提供：查看服务状态与各知识库索引信息、启动/停止 MCP 服务、浏览器打开 Web 面板、启用/取消登录自启、为选中知识库安装 Git hooks。关闭窗口不会停止后台服务，只有点“停止 MCP 服务”才会结束进程；Web 面板由服务提供，随服务启停。
+- 登录自启按当前用户安装：Windows 写入 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`，macOS 写入 `~/Library/LaunchAgents`，Linux 写入 `~/.config/autostart`。自启模式会打开窗口并自动启动服务。
 - 冻结版不含本地向量模型：`embedding` profile 只能用 `builtin` 或 `online`；需要 `local` 请改用 wheel 安装版。
-- 配置与数据都在包外：注册表走 `--config` / `KB_CONFIG`（默认 `~/.kb-gateway/kb_registry.yaml`），索引数据默认 `~/.kb-gateway/data`。
-- 体积主要来自 LanceDB 原生扩展与 pyarrow，解压后约 350–450 MB 属正常；Linux 产物要求 glibc ≥ 2.35（由构建机决定），macOS 未签名产物首次运行需 `xattr -dr com.apple.quarantine`。
+- 配置与数据都在包外：注册表走 `--config` / `KB_CONFIG`（默认 `~/.kb-gateway/kb_registry.yaml`），索引数据默认 `~/.kb-gateway/data`，桌面版 PID 与日志在 `~/.kb-gateway/desktop`。
+- 体积主要来自 LanceDB 原生扩展与 pyarrow，解压后约 350–450 MB 属正常；Linux 产物要求 glibc ≥ 2.35（由构建机决定），macOS 未签名产物首次运行需 `xattr -dr com.apple.quarantine`。构建环境缺少 tkinter 时自动跳过桌面版，仅产出行命令版。
 
 ---
 

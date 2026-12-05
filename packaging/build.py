@@ -28,6 +28,7 @@ DIST = ROOT / "dist"
 PACK_ENV = ROOT / ".packenv"
 REQUIREMENTS = ROOT / "build" / "requirements.txt"
 BINARY_NAME = "kb-gateway.exe" if os.name == "nt" else "kb-gateway"
+DESKTOP_BINARY_NAME = "kb-gateway-desktop.exe" if os.name == "nt" else "kb-gateway-desktop"
 
 SMOKE_CONFIG = """version: 1
 embedding:
@@ -42,14 +43,15 @@ knowledge_bases: []
 """
 
 
-def _run(cmd: list[str]) -> None:
+def _run(cmd: list[str], env: dict[str, str] | None = None) -> None:
     """执行外部命令，失败时直接抛出异常终止构建。
 
     Args:
         cmd: 命令与参数列表，避免 shell 拼接带来的转义问题。
+        env: 额外的环境变量；为 None 时继承当前环境。
     """
     print("+ " + " ".join(cmd), flush=True)
-    subprocess.run(cmd, cwd=str(ROOT), check=True)
+    subprocess.run(cmd, cwd=str(ROOT), check=True, env=env)
 
 
 def _uv() -> str:
@@ -160,15 +162,38 @@ def _prepare_env(uv: str, wheel: Path, python_version: str) -> Path:
     return venv_python
 
 
-def _run_pyinstaller(venv_python: Path) -> Path:
-    """调用 PyInstaller 生成 onedir 产物。
+def _has_tkinter(venv_python: Path) -> bool:
+    """检测构建环境是否自带 tkinter，缺失时跳过桌面版。
 
     Args:
         venv_python: 构建环境的解释器路径。
 
     Returns:
-        生成的可执行文件路径。
+        解释器可以导入 tkinter 时为 True。
     """
+    completed = subprocess.run(
+        [str(venv_python), "-c", "import tkinter"],
+        capture_output=True,
+        check=False,
+    )
+    return completed.returncode == 0
+
+
+def _run_pyinstaller(venv_python: Path, desktop: bool) -> tuple[Path, Path | None]:
+    """调用 PyInstaller 生成 onedir 产物。
+
+    Args:
+        venv_python: 构建环境的解释器路径。
+        desktop: 是否同时构建桌面窗口版。
+
+    Returns:
+        命令行可执行文件路径，以及桌面可执行文件路径（未构建时为 None）。
+    """
+    env = os.environ.copy()
+    if desktop:
+        env["KB_BUILD_DESKTOP"] = "1"
+    else:
+        env.pop("KB_BUILD_DESKTOP", None)
     _run(
         [
             str(venv_python),
@@ -181,12 +206,18 @@ def _run_pyinstaller(venv_python: Path) -> Path:
             "--workpath",
             str(ROOT / "build" / "pyinstaller"),
             str(ROOT / "packaging" / "kb-gateway.spec"),
-        ]
+        ],
+        env=env,
     )
     binary = DIST / "kb-gateway" / BINARY_NAME
     if not binary.exists():
         raise SystemExit(f"PyInstaller 未产出预期文件：{binary}")
-    return binary
+    if not desktop:
+        return binary, None
+    desktop_binary = DIST / "kb-gateway" / DESKTOP_BINARY_NAME
+    if not desktop_binary.exists():
+        raise SystemExit(f"PyInstaller 未产出桌面版：{desktop_binary}")
+    return binary, desktop_binary
 
 
 def _smoke_test(binary: Path) -> None:
@@ -275,7 +306,10 @@ def main() -> int:
 
     wheel = _build_wheel(uv, version)
     venv_python = _prepare_env(uv, wheel, python_version)
-    binary = _run_pyinstaller(venv_python)
+    desktop = _has_tkinter(venv_python)
+    if not desktop:
+        print("提示：构建环境缺少 tkinter，跳过桌面版，仅产出行命令版。", flush=True)
+    binary, desktop_binary = _run_pyinstaller(venv_python, desktop)
     if not args.skip_smoke:
         _smoke_test(binary)
     archive = _archive(version)
@@ -283,6 +317,8 @@ def main() -> int:
 
     print(f"wheel:    {wheel}")
     print(f"binary:   {binary}")
+    if desktop_binary is not None:
+        print(f"desktop:  {desktop_binary}")
     print(f"archive:  {archive}")
     print(f"checksum: {checksum}")
     return 0

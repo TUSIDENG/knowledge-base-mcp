@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import shlex
+import subprocess
+import sys
 from pathlib import Path, PurePosixPath
 
 from .automation import enqueue_reindex
@@ -206,6 +209,124 @@ def build_guide(source_type: str, knowledge_root: str, checks: list[dict] | None
         for check in checks:
             guide += f"- [{check['level']}] {check['message']}\n"
     return guide
+
+
+HOOK_FILES = ("post-commit", "post-merge")
+
+
+def resource_root() -> Path:
+    """返回静态资源根目录，兼容源码运行与 PyInstaller 冻结版。
+
+    Returns:
+        包含 ``scripts/`` 的目录；冻结版优先取 PyInstaller 的临时解包目录。
+    """
+    bundle = getattr(sys, "_MEIPASS", None)
+    if bundle:
+        return Path(bundle)
+    if getattr(sys, "frozen", False):
+        return Path(sys.executable).resolve().parent
+    return Path(__file__).resolve().parent.parent
+
+
+def git_hooks_dir(repo: Path) -> Path:
+    """通过 Git 解析 hooks 目录，兼容 .git 为文件的 worktree。
+
+    Args:
+        repo: 业务仓库根目录。
+
+    Returns:
+        实际的 hooks 目录。
+
+    Raises:
+        RuntimeError: 路径不是 Git 仓库或 Git 不可用。
+    """
+    completed = subprocess.run(
+        ["git", "-C", str(repo), "rev-parse", "--git-path", "hooks"],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        check=False,
+    )
+    if completed.returncode != 0:
+        raise RuntimeError(f"无法解析 Git hooks 路径：{completed.stderr.strip()}")
+    path = Path(completed.stdout.strip())
+    return (path if path.is_absolute() else repo / path).resolve()
+
+
+def render_hook_script(kb_id: str, url: str) -> str:
+    """渲染 post-commit 与 post-merge 共用的通知脚本。
+
+    Args:
+        kb_id: 目标知识库标识。
+        url: 网关地址，调用方需先去除结尾斜杠。
+
+    Returns:
+        带 LF 换行、可直接写入 hooks 目录的脚本内容。
+
+    Raises:
+        FileNotFoundError: 找不到 hooks 模板。
+    """
+    template_path = resource_root() / "scripts" / "git_hooks" / "post-commit"
+    if not template_path.exists():
+        raise FileNotFoundError(f"找不到 hooks 模板：{template_path}")
+    template = template_path.read_text(encoding="utf-8")
+    return template.replace("__KB_ID__", shlex.quote(kb_id)).replace("__GATEWAY_URL__", shlex.quote(url))
+
+
+def kb_hooks_template(ctx: RegistryContext, kb_id: str, url: str = "http://127.0.0.1:8787") -> dict:
+    """返回 Git 通知脚本内容与目标路径，由客户端 Agent 在本地写入。
+
+    工具本身不写文件：stdio 模式下客户端与服务同机，HTTP 模式下服务端路径
+    对客户端无意义，因此只返回脚本与位置，让 Agent 写到自己的仓库。
+
+    Args:
+        ctx: 注册表上下文，用于解析仓库路径。
+        kb_id: 已注册的知识库标识。
+        url: 常驻网关地址，仅接受 http:// 或 https://。
+
+    Returns:
+        包含仓库、hooks 目录、两份脚本内容、写入步骤与注意事项的字典。
+
+    Raises:
+        ValueError: URL 协议不受支持。
+        KeyError: kb_id 未注册。
+        FileNotFoundError: 找不到 hooks 模板。
+        RuntimeError: 仓库不是 Git 仓库。
+    """
+    kb = ctx.kb(kb_id)
+    url = url.rstrip("/")
+    if not url.startswith(("http://", "https://")):
+        raise ValueError("url 必须是 http:// 或 https:// 地址")
+    repo = ctx.repo_path(kb)
+    hooks_dir = git_hooks_dir(repo)
+    content = render_hook_script(kb.kb_id, url)
+    return {
+        "kb_id": kb.kb_id,
+        "url": url,
+        "repo": str(repo),
+        "hooks_dir": str(hooks_dir),
+        "files": [
+            {
+                "name": name,
+                "path": str(hooks_dir / name),
+                "content": content,
+                "newline": "LF",
+            }
+            for name in HOOK_FILES
+        ],
+        "steps": [
+            "把 files[].content 以 UTF-8 无 BOM、LF 换行写入 files[].path；不要写入 CRLF，否则 #!/bin/sh 会失效",
+            "Linux/macOS 执行 chmod +x post-commit post-merge；Windows 无需执行位，Git for Windows 直接解释 #!/bin/sh",
+            f"也可在本机直接执行 CLI：kb-gateway hooks install --kb {kb.kb_id} --url {url}",
+            "验证：git commit 后终端出现 [kb] 已异步入队 <sha>，通知失败不会阻塞提交",
+        ],
+        "notes": [
+            "hook 只发 5 秒超时的 HTTP 通知，embedding 与 indexed_rev 由服务负责，通知失败由 15 分钟定时对账兜底",
+            "worktree 与主仓库共享 hooks 目录，安装一次即可被所有 worktree 触发",
+            "若 MCP 服务运行在另一台机器（HTTP 模式），hooks_dir 只是服务端视角；请在客户端仓库执行 git rev-parse --git-path hooks 得到本地路径",
+        ],
+    }
 
 
 def kb_init_guide(
