@@ -20,7 +20,11 @@ from PyInstaller.utils.hooks import collect_all, collect_submodules, copy_metada
 ROOT = Path(SPECPATH).resolve().parent
 BUILD_DESKTOP = os.environ.get("KB_BUILD_DESKTOP") == "1"
 
-datas = [(str(ROOT / "scripts"), "scripts")]
+datas = [
+    (str(ROOT / "scripts"), "scripts"),
+    # Jinja2 模板与静态资源按包内路径打包，与 common.resource_root 的冻结版定位一致
+    (str(ROOT / "kb_gateway" / "api" / "web"), "kb_gateway/api/web"),
+]
 binaries = []
 hiddenimports = []
 
