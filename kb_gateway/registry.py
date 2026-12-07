@@ -135,9 +135,10 @@ class Registry(BaseModel):
 class RegistryContext:
     """注册表 + 所在目录，用于解析相对路径。"""
 
-    def __init__(self, registry: Registry, base_dir: Path):
+    def __init__(self, registry: Registry, base_dir: Path, file: Path | None = None):
         self.registry = registry
         self.base_dir = base_dir
+        self.file = file
 
     def kb(self, kb_id: str) -> KnowledgeBase:
         return self.registry.kb(kb_id)
@@ -176,7 +177,7 @@ def load_registry(path: Path | str | None = None) -> RegistryContext:
     raw = yaml.safe_load(file.read_text(encoding="utf-8")) or {}
     registry = Registry.model_validate(raw)
     registry.storage = registry.storage.resolve(file.parent)
-    return RegistryContext(registry, file.parent.resolve())
+    return RegistryContext(registry, file.parent.resolve(), file)
 
 
 def load_raw(path: Path | str) -> dict:

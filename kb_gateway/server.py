@@ -17,7 +17,9 @@ INSTRUCTIONS = (
     "本服务提供共享知识库的检索能力。step1 先调用 kb_list 确认 kb_id 与可检索分区；"
     "step2 用 kb_search 带 kb_id + prefixes 做窄范围检索；step3 用 kb_read 按 path 或 doc_id 取原文。"
     "结果中的 git_ref 是溯源依据，回答时请引用 path 与 heading。"
-    "需要提交后自动触发索引时，先调用 kb_hooks_template 获取脚本内容与目标路径，"
+    "首次接入或新增知识目录时，调用 kb_register 写回注册表，再用 kb_reindex 触发索引。"
+    "需要提交后自动触发索引时，同机可直接 kb_register(install_hooks=true) 安装 post-commit/post-merge；"
+    "远程客户端改用 kb_hooks_template 获取脚本内容与目标路径，"
     "再由 Agent 以 LF 换行写入本地仓库的 .git/hooks。"
 )
 
@@ -81,6 +83,59 @@ def kb_init_guide(
 def kb_hooks_template(kb_id: str, url: str = "http://127.0.0.1:8787") -> dict[str, Any]:
     """返回 post-commit / post-merge 脚本内容与目标路径（不写文件），由 Agent 写入本地仓库。"""
     return _run(lambda ctx: tools.kb_hooks_template(ctx, kb_id, url))
+
+
+@mcp.tool()
+def kb_register(
+    kb_id: str,
+    repo: str | None = None,
+    knowledge_root: str | None = None,
+    source_type: str | None = None,
+    index_mode: str | None = None,
+    index_ref: str | None = None,
+    serve_refs: list[str] | None = None,
+    display_name: str | None = None,
+    vector_enabled: bool | None = None,
+    include: list[str] | None = None,
+    exclude: list[str] | None = None,
+    default_authority: str | None = None,
+    default_write: str | None = None,
+    allow_working_ref: bool | None = None,
+    prefix_rules: list[dict] | None = None,
+    install_hooks: bool = False,
+    gateway_url: str = "http://127.0.0.1:8787",
+) -> dict[str, Any]:
+    """注册或更新知识库目录与索引设置，写回注册表；缺省参数保持原值。install_hooks=true 时同机安装 Git hooks。"""
+    try:
+        ctx = load_registry()
+    except FileNotFoundError:
+        from .cli import initialize_registry
+
+        initialize_registry()
+        ctx = load_registry()
+    try:
+        return tools.kb_register(
+            ctx,
+            kb_id,
+            repo=repo,
+            knowledge_root=knowledge_root,
+            source_type=source_type,
+            index_mode=index_mode,
+            index_ref=index_ref,
+            serve_refs=serve_refs,
+            display_name=display_name,
+            vector_enabled=vector_enabled,
+            include=include,
+            exclude=exclude,
+            default_authority=default_authority,
+            default_write=default_write,
+            allow_working_ref=allow_working_ref,
+            prefix_rules=prefix_rules,
+            install_hooks=install_hooks,
+            gateway_url=gateway_url,
+        )
+    except (KeyError, ValueError, FileNotFoundError, RuntimeError) as exc:
+        return {"error": str(exc).strip("'\"")}
 
 
 @mcp.tool()

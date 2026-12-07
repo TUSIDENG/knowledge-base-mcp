@@ -2,7 +2,7 @@
 
 > 自建的多 Agent 共享知识库网关。用一套 MCP 协议，让 Cursor / Codex / OpenCode / Gemini 这些编码 Agent 共用同一份项目知识，并可单 Agent 直连开发、或由现成调度 Agent（OpenCode / Claude Code 原生 subagent）编排多个子代理并行开发。
 
-**当前状态：P0–P2 已实现**。包含 uv 工程、Registry、Markdown 分块、LanceDB 向量、SQLite BM25、RRF 混合检索、向量降级、watcher、Git hook、定时对账、持久化队列和 Web 索引状态；提供 `kb_init_guide` / `kb_hooks_template` / `kb_list` / `kb_search` / `kb_read` / `kb_stat` / `kb_reindex` 七个 MCP 工具与 CLI。P3 起的提案、编排和模型/图片管理尚未实现，设计见 `knowledge/spec/`。
+**当前状态：P0–P2 已实现**。包含 uv 工程、Registry、Markdown 分块、LanceDB 向量、SQLite BM25、RRF 混合检索、向量降级、watcher、Git hook、定时对账、持久化队列和 Web 索引状态；提供 `kb_init_guide` / `kb_register` / `kb_hooks_template` / `kb_list` / `kb_search` / `kb_read` / `kb_stat` / `kb_reindex` 八个 MCP 工具与 CLI。P3 起的提案、编排和模型/图片管理尚未实现，设计见 `knowledge/spec/`。
 
 ---
 
@@ -55,9 +55,10 @@ Worker(codex/opencode/gemini) ──MCP──▶ KB Gateway ──▶ 存储
                               Web 管理 UI + /api
 ```
 
-- **KB Gateway**：单实例 MCP + Web 服务，当前 7 个工具；`kb_write_candidate` 属于 P3 规划
+- **KB Gateway**：单实例 MCP + Web 服务，当前 8 个工具；`kb_write_candidate` 属于 P3 规划
 - **初始化指导**：其他项目调用 `kb_init_guide` 即可获得目录、front matter、registry、首次索引与接入清单；工具本身不写文件
-- **Hook 模板**：其他项目调用 `kb_hooks_template` 即可拿到渲染好的 `post-commit` / `post-merge` 内容与目标路径，由 Agent 以 LF 写入本地 `.git/hooks`；工具本身不写文件
+- **知识库配置**：调用 `kb_register` 可新增或部分更新知识库（仓库目录、知识子目录、索引方式、读写策略、向量开关）；写入前做单库与整体校验，`install_hooks=true` 时可选同机安装 Git hooks
+- **Hook 模板**：远程客户端调用 `kb_hooks_template` 拿到渲染好的 `post-commit` / `post-merge` 内容与目标路径，由 Agent 以 LF 写入本地 `.git/hooks`；同机场景直接用 `kb_register(install_hooks=true)` 或 CLI，无需 git 命令即可安装
 - **检索链路**：front matter 过滤 → 向量召回（每库可关闭）+ SQLite BM25 → RRF 融合 → 权威加权；向量关闭、未就绪或运行不可用时明确降级
 - **图片/图表检索（P5 规划）**：架构图、ER 图走 Chinese-CLIP 图片向量，文本与图片表分离
 - **索引**：committed 内容走 Git 对象库（`git show <ref>:<path>`）；watcher、hook 和定时对账统一进入 SQLite 持久化队列，支持幂等、重试和重启恢复

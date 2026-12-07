@@ -1,9 +1,9 @@
-"""MCP 工具实现：kb_init_guide / kb_list / kb_search / kb_read。"""
+"""MCP 工具实现：kb_init_guide / kb_register / kb_list / kb_search / kb_read。"""
 
 from __future__ import annotations
 
 import shlex
-import subprocess
+import stat
 import sys
 from pathlib import Path, PurePosixPath
 
@@ -11,7 +11,15 @@ from .automation import enqueue_reindex
 from .automation_store import AutomationStore
 from .indexer import read_source
 from .parser import parse_markdown
-from .registry import KnowledgeBase, RegistryContext
+from .registry import (
+    KnowledgeBase,
+    Registry,
+    RegistryContext,
+    load_raw,
+    load_registry,
+    registry_file,
+    save_raw,
+)
 from .search import search as vector_search
 from .store import StateStore
 
@@ -229,29 +237,73 @@ def resource_root() -> Path:
 
 
 def git_hooks_dir(repo: Path) -> Path:
-    """通过 Git 解析 hooks 目录，兼容 .git 为文件的 worktree。
+    """直接解析 .git 目录或 gitdir 文件得到 hooks 目录，不依赖 git 命令。
+
+    兼容普通仓库、submodule 的 ``.git`` 文件，以及 linked worktree 的
+    ``commondir`` 指向；worktree 与主仓库共用同一 hooks 目录。
 
     Args:
         repo: 业务仓库根目录。
 
     Returns:
-        实际的 hooks 目录。
+        实际的 hooks 目录，可能尚未创建。
 
     Raises:
-        RuntimeError: 路径不是 Git 仓库或 Git 不可用。
+        RuntimeError: 路径不是 Git 仓库或 .git 内容无法解析。
     """
-    completed = subprocess.run(
-        ["git", "-C", str(repo), "rev-parse", "--git-path", "hooks"],
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        check=False,
-    )
-    if completed.returncode != 0:
-        raise RuntimeError(f"无法解析 Git hooks 路径：{completed.stderr.strip()}")
-    path = Path(completed.stdout.strip())
-    return (path if path.is_absolute() else repo / path).resolve()
+    dotgit = repo / ".git"
+    if dotgit.is_dir():
+        git_dir = dotgit
+    elif dotgit.is_file():
+        content = dotgit.read_text(encoding="utf-8", errors="replace").strip()
+        if not content.lower().startswith("gitdir:"):
+            raise RuntimeError(f"无法解析 .git 文件：{dotgit}")
+        target = Path(content.split(":", 1)[1].strip())
+        git_dir = target if target.is_absolute() else (repo / target)
+        git_dir = git_dir.resolve()
+    else:
+        raise RuntimeError(f"不是 Git 仓库：{repo}")
+
+    commondir = git_dir / "commondir"
+    if commondir.is_file():
+        common = Path(commondir.read_text(encoding="utf-8", errors="replace").strip())
+        git_dir = (common if common.is_absolute() else git_dir / common).resolve()
+    return git_dir / "hooks"
+
+
+def install_kb_hooks(ctx: RegistryContext, kb_id: str, url: str = "http://127.0.0.1:8787") -> dict:
+    """把 post-commit 与 post-merge 通知脚本写入仓库 hooks 目录。
+
+    脚本只发 HTTP 通知，不做 embedding；重复执行会覆盖同名脚本，幂等。
+
+    Args:
+        ctx: 注册表上下文，用于解析仓库路径。
+        kb_id: 已注册的知识库标识。
+        url: 常驻网关地址，仅接受 http:// 或 https://。
+
+    Returns:
+        包含 kb_id、url、hooks_dir 与已安装文件路径的字典。
+
+    Raises:
+        ValueError: URL 协议不受支持。
+        KeyError: kb_id 未注册。
+        FileNotFoundError: 找不到 hooks 模板。
+        RuntimeError: 仓库不是 Git 仓库。
+    """
+    kb = ctx.kb(kb_id)
+    url = url.rstrip("/")
+    if not url.startswith(("http://", "https://")):
+        raise ValueError("url 必须是 http:// 或 https:// 地址")
+    hooks_dir = git_hooks_dir(ctx.repo_path(kb))
+    hooks_dir.mkdir(parents=True, exist_ok=True)
+    content = render_hook_script(kb.kb_id, url)
+    installed = []
+    for name in HOOK_FILES:
+        target = hooks_dir / name
+        target.write_text(content, encoding="utf-8", newline="\n")
+        target.chmod(target.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+        installed.append(str(target))
+    return {"kb_id": kb.kb_id, "url": url, "hooks_dir": str(hooks_dir), "installed": installed}
 
 
 def render_hook_script(kb_id: str, url: str) -> str:
@@ -279,6 +331,7 @@ def kb_hooks_template(ctx: RegistryContext, kb_id: str, url: str = "http://127.0
 
     工具本身不写文件：stdio 模式下客户端与服务同机，HTTP 模式下服务端路径
     对客户端无意义，因此只返回脚本与位置，让 Agent 写到自己的仓库。
+    同机场景也可以直接调用 ``kb_register(install_hooks=true)`` 一步完成。
 
     Args:
         ctx: 注册表上下文，用于解析仓库路径。
@@ -325,6 +378,146 @@ def kb_hooks_template(ctx: RegistryContext, kb_id: str, url: str = "http://127.0
             "hook 只发 5 秒超时的 HTTP 通知，embedding 与 indexed_rev 由服务负责，通知失败由 15 分钟定时对账兜底",
             "worktree 与主仓库共享 hooks 目录，安装一次即可被所有 worktree 触发",
             "若 MCP 服务运行在另一台机器（HTTP 模式），hooks_dir 只是服务端视角；请在客户端仓库执行 git rev-parse --git-path hooks 得到本地路径",
+        ],
+    }
+
+
+def kb_register(
+    ctx: RegistryContext,
+    kb_id: str,
+    repo: str | None = None,
+    knowledge_root: str | None = None,
+    source_type: str | None = None,
+    index_mode: str | None = None,
+    index_ref: str | None = None,
+    serve_refs: list[str] | None = None,
+    display_name: str | None = None,
+    vector_enabled: bool | None = None,
+    include: list[str] | None = None,
+    exclude: list[str] | None = None,
+    default_authority: str | None = None,
+    default_write: str | None = None,
+    allow_working_ref: bool | None = None,
+    prefix_rules: list[dict] | None = None,
+    install_hooks: bool = False,
+    gateway_url: str = "http://127.0.0.1:8787",
+) -> dict:
+    """注册新知识库或部分更新已有配置，并写回注册表。
+
+    未提供的参数保持原值；新增知识库时使用与 CLI 一致的默认值。写入前会
+    先做单库与整体注册表校验，校验失败不会改动文件。
+
+    Args:
+        ctx: 注册表上下文，提供文件路径与相对路径基准目录。
+        kb_id: 知识库标识，已存在时按更新处理。
+        repo: 业务仓库或知识仓库目录；新增时必填，相对路径按注册表目录解析。
+        knowledge_root: 仓库内的知识目录，默认 ``.``。
+        source_type: ``embedded`` 或 ``external``；``embedded`` 只索引已提交内容。
+        index_mode: ``git-object`` 或 ``filesystem``；不传时按 source_type 推导。
+        index_ref: 索引使用的分支或引用，默认 ``main``。
+        serve_refs: 允许检索的引用列表，新增时默认等于 ``[index_ref]``。
+        display_name: 展示名称，默认与 kb_id 相同。
+        vector_enabled: 是否启用向量检索；关闭后仅走 BM25。
+        include: 文件包含规则，默认 ``["**/*.md"]``。
+        exclude: 文件排除规则，新增时默认忽略 ``.obsidian`` 与 ``.trash``。
+        default_authority: 默认权威级别。
+        default_write: 默认写入策略；新增 external 时默认 ``proposal_only``。
+        allow_working_ref: 是否允许索引未提交的工作区内容。
+        prefix_rules: 目录前缀规则列表，每项包含 glob 与可选 authority/write。
+        install_hooks: 为真时在本服务所在机器写入 post-commit/post-merge。
+        gateway_url: hook 回调的常驻网关地址。
+
+    Returns:
+        包含 action、registry、knowledge_base、checks、hooks 与后续建议的字典。
+
+    Raises:
+        FileNotFoundError: 注册表或新增仓库目录不存在。
+        ValueError: 参数或校验不通过。
+    """
+    if source_type is not None and source_type not in {"embedded", "external"}:
+        raise ValueError("source_type 只能是 embedded 或 external")
+    path = ctx.file or registry_file()
+    if not path.exists():
+        raise FileNotFoundError(f"注册表不存在：{path}（先运行 kb-gateway init 或设置 KB_CONFIG）")
+
+    data = load_raw(path)
+    items: list[dict] = data.setdefault("knowledge_bases", [])
+    existing_index = next((i for i, item in enumerate(items) if item.get("kb_id") == kb_id), None)
+    if existing_index is None:
+        if not repo:
+            raise ValueError("新增知识库必须提供 repo 目录")
+        entry: dict = {"kb_id": kb_id, "repo": repo, "source_type": source_type or "external"}
+    else:
+        entry = dict(items[existing_index])
+
+    overrides = {
+        "repo": repo,
+        "knowledge_root": knowledge_root,
+        "source_type": source_type,
+        "index_mode": index_mode,
+        "index_ref": index_ref,
+        "serve_refs": serve_refs,
+        "display_name": display_name,
+        "vector_enabled": vector_enabled,
+        "include": include,
+        "exclude": exclude,
+        "default_authority": default_authority,
+        "default_write": default_write,
+        "allow_working_ref": allow_working_ref,
+        "prefix_rules": prefix_rules,
+    }
+    for key, value in overrides.items():
+        if value is not None:
+            entry[key] = value
+
+    repo_path = Path(str(entry["repo"])).expanduser()
+    if not repo_path.is_absolute():
+        repo_path = ctx.base_dir / repo_path
+    repo_path = repo_path.resolve()
+    if existing_index is None and not repo_path.exists():
+        raise FileNotFoundError(f"仓库目录不存在：{repo_path}")
+    entry["repo"] = str(repo_path)
+
+    entry.setdefault("knowledge_root", ".")
+    entry.setdefault("index_mode", "git-object" if entry.get("source_type") == "embedded" else "filesystem")
+    entry.setdefault("index_ref", "main")
+    entry.setdefault("serve_refs", [entry["index_ref"]])
+    entry.setdefault("vector_enabled", True)
+    entry.setdefault("include", ["**/*.md"])
+    entry.setdefault("exclude", ["**/.obsidian/**", "**/.trash/**"])
+    entry.setdefault("default_authority", "note")
+    entry.setdefault("default_write", "proposal_only" if entry.get("source_type") == "external" else "no")
+
+    normalized = KnowledgeBase.model_validate(entry).model_dump(mode="python", exclude_none=True)
+    if existing_index is None:
+        items.append(normalized)
+    else:
+        items[existing_index] = {**items[existing_index], **normalized}
+    data["knowledge_bases"] = items
+    Registry.model_validate(data)
+    save_raw(path, data)
+
+    hooks: dict | None = None
+    if install_hooks:
+        try:
+            # 重新加载，确保刚创建的知识库也能被 hooks 安装逻辑解析。
+            hooks = install_kb_hooks(load_registry(path), kb_id, gateway_url)
+        except (KeyError, ValueError, FileNotFoundError, RuntimeError) as exc:
+            hooks = {"installed": [], "error": str(exc).strip("'\"")}
+
+    checks = _check_repo(Path(normalized["repo"]), normalized.get("knowledge_root", "."), normalized["source_type"])
+    return {
+        "kb_id": kb_id,
+        "action": "created" if existing_index is None else "updated",
+        "registry": str(path),
+        "knowledge_base": normalized,
+        "checks": checks,
+        "hooks": hooks,
+        "notes": [
+            "checks 中的 error 不阻塞注册，但首次索引前需要修复（例如缺少 index.md 或没有 Markdown 文档）",
+            f"修改后调用 kb_reindex(kb_id='{kb_id}', full=true) 可立即重建索引",
+            "install_hooks 写的是本服务所在机器的仓库；HTTP 远程客户端请改用 kb_hooks_template 自行写入",
+            "注册表按 YAML 重写，原有注释不会保留；建议提交版本库前先 review 变更",
         ],
     }
 

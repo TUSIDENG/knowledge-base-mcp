@@ -5,14 +5,13 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import stat
 import sys
 from pathlib import Path
 
 from .automation_store import AutomationStore
 from .indexer import index_kb
 from .registry import load_raw, load_registry, registry_file, save_raw
-from .tools import HOOK_FILES, git_hooks_dir, kb_list, render_hook_script
+from .tools import install_kb_hooks, kb_list
 
 INIT_TEMPLATE = """version: 1
 embedding:
@@ -181,21 +180,7 @@ def install_git_hooks(config: str | None, kb_id: str, url: str) -> dict[str, obj
         RuntimeError: 仓库不是 Git 仓库。
     """
     ctx = load_registry(config)
-    kb = ctx.kb(kb_id)
-    url = url.rstrip("/")
-    if not url.startswith(("http://", "https://")):
-        raise ValueError("--url 必须是 http:// 或 https:// 地址")
-    repo = ctx.repo_path(kb)
-    hooks_dir = git_hooks_dir(repo)
-    hooks_dir.mkdir(parents=True, exist_ok=True)
-    content = render_hook_script(kb.kb_id, url)
-    installed = []
-    for name in HOOK_FILES:
-        target = hooks_dir / name
-        target.write_text(content, encoding="utf-8", newline="\n")
-        target.chmod(target.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
-        installed.append(str(target))
-    return {"kb_id": kb.kb_id, "url": url, "installed": installed}
+    return install_kb_hooks(ctx, kb_id, url)
 
 
 def _cmd_hooks_install(args: argparse.Namespace) -> int:

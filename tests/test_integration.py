@@ -142,3 +142,97 @@ def test_init_guide_check(context) -> None:
     levels = {check["code"]: check["level"] for check in guide["checks"]}
     assert levels["knowledge_exists"] == "ok"
     assert levels["not_git"] == "error"
+
+
+def test_register_new_knowledge_base(context) -> None:
+    """注册新库时写入注册表，并补全与 CLI 一致的默认值。"""
+    ctx, repo, _api = context
+    result = tools.kb_register(ctx, "docs2", repo=str(repo), knowledge_root="knowledge")
+
+    assert result["action"] == "created"
+    entry = result["knowledge_base"]
+    assert entry["repo"] == str(repo.resolve())
+    assert entry["index_mode"] == "filesystem"
+    assert entry["serve_refs"] == ["main"]
+    assert entry["default_write"] == "proposal_only"
+
+    reloaded = load_registry(ctx.file)
+    assert reloaded.kb("docs2").knowledge_root == "knowledge"
+    assert {item["kb_id"] for item in tools.kb_list(reloaded)["knowledge_bases"]} == {"demo", "docs2"}
+
+
+def test_register_updates_only_given_fields(context) -> None:
+    """更新已有库时只覆盖显式传入的字段。"""
+    ctx, repo, _api = context
+    tools.kb_register(ctx, "docs2", repo=str(repo), knowledge_root="knowledge")
+
+    result = tools.kb_register(ctx, "docs2", vector_enabled=False, display_name="文档二")
+
+    assert result["action"] == "updated"
+    entry = result["knowledge_base"]
+    assert entry["vector_enabled"] is False
+    assert entry["display_name"] == "文档二"
+    assert entry["repo"] == str(repo.resolve())
+    assert entry["knowledge_root"] == "knowledge"
+
+
+def test_register_rejects_missing_repo_and_invalid_id(context) -> None:
+    """新增时必须提供存在的仓库目录，非法 kb_id 不落盘。"""
+    ctx, _repo, _api = context
+    with pytest.raises(FileNotFoundError):
+        tools.kb_register(ctx, "missing", repo=str(ctx.base_dir / "nope"))
+    with pytest.raises(ValueError):
+        tools.kb_register(ctx, "bad id!", repo=".")
+    assert "bad id!" not in ctx.file.read_text(encoding="utf-8")
+
+
+def test_register_can_install_hooks_without_git(context) -> None:
+    """install_hooks=true 直接写 .git/hooks，全过程不需要 git 命令。"""
+    ctx, repo, _api = context
+    (repo / ".git" / "hooks").mkdir(parents=True)
+
+    result = tools.kb_register(
+        ctx,
+        "docs2",
+        repo=str(repo),
+        knowledge_root="knowledge",
+        install_hooks=True,
+        gateway_url="http://127.0.0.1:8787/",
+    )
+
+    hooks = result["hooks"]
+    assert hooks["url"] == "http://127.0.0.1:8787"
+    assert len(hooks["installed"]) == 2
+    for name in ("post-commit", "post-merge"):
+        raw = (repo / ".git" / "hooks" / name).read_bytes()
+        assert b"KB_ID=docs2" in raw
+        assert b"\r\n" not in raw
+
+
+def test_register_hooks_error_does_not_rollback_registry(context) -> None:
+    """非 Git 仓库装 hook 失败只返回错误，注册结果仍然保留。"""
+    ctx, repo, _api = context
+    result = tools.kb_register(ctx, "docs2", repo=str(repo), knowledge_root="knowledge", install_hooks=True)
+
+    assert result["action"] == "created"
+    assert result["hooks"]["installed"] == []
+    assert "error" in result["hooks"]
+    assert load_registry(ctx.file).kb("docs2").kb_id == "docs2"
+
+
+def test_hooks_dir_resolves_gitdir_and_commondir(tmp_path) -> None:
+    """纯文件解析支持 worktree 的 gitdir 与 commondir，非仓库直接报错。"""
+    main_git = tmp_path / "main" / ".git"
+    worktree_git = main_git / "worktrees" / "wt"
+    worktree_git.mkdir(parents=True)
+    (worktree_git / "commondir").write_text("../..\n", encoding="utf-8")
+    worktree = tmp_path / "wt"
+    worktree.mkdir()
+    (worktree / ".git").write_text(f"gitdir: {worktree_git}\n", encoding="utf-8")
+
+    assert tools.git_hooks_dir(worktree) == (main_git / "hooks").resolve()
+
+    plain = tmp_path / "plain"
+    plain.mkdir()
+    with pytest.raises(RuntimeError):
+        tools.git_hooks_dir(plain)

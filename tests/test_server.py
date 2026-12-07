@@ -12,6 +12,7 @@ def test_mcp_tools_registered() -> None:
     assert {
         "kb_init_guide",
         "kb_hooks_template",
+        "kb_register",
         "kb_list",
         "kb_search",
         "kb_read",
@@ -22,6 +23,27 @@ def test_mcp_tools_registered() -> None:
     assert by_name["kb_search"].input_schema["properties"]["mode"]["default"] == "hybrid"
     assert set(by_name["kb_reindex"].input_schema["properties"]) == {"kb_id", "ref", "full"}
     assert set(by_name["kb_hooks_template"].input_schema["properties"]) == {"kb_id", "url"}
+    assert "repo" in by_name["kb_register"].input_schema["properties"]
+
+
+def test_call_kb_register_creates_registry(monkeypatch, tmp_path) -> None:
+    """注册表不存在时，kb_register 先自动生成模板再写入知识库。"""
+    registry = tmp_path / "nested" / "kb_registry.yaml"
+    monkeypatch.setenv("KB_CONFIG", str(registry))
+    repo = tmp_path / "repo" / "knowledge"
+    repo.mkdir(parents=True)
+    (repo / "index.md").write_text("# 索引\n", encoding="utf-8")
+
+    result = asyncio.run(
+        mcp.call_tool(
+            "kb_register",
+            {"kb_id": "demo", "repo": str(repo.parent), "knowledge_root": "knowledge"},
+        )
+    )
+
+    assert not result.is_error
+    assert registry.exists()
+    assert "demo" in registry.read_text(encoding="utf-8")
 
 
 def test_call_kb_list_tool(monkeypatch, tmp_path) -> None:
