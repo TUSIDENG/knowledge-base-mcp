@@ -1,0 +1,27 @@
+"""MCP 工具实现包：按功能拆分为 guides / hooks / register / status / search / read / reindex。
+
+对外统一从本包导入，保持 ``from kb_gateway import tool`` 的调用方式。
+"""
+
+from .guides import kb_init_guide
+from .hooks import HOOK_FILES, git_hooks_dir, install_kb_hooks, kb_hooks_template, render_hook_script
+from .read import kb_read
+from .register import kb_register
+from .reindex import kb_reindex
+from .search import kb_search
+from .status import kb_list, kb_stat
+
+__all__ = [
+    "HOOK_FILES",
+    "git_hooks_dir",
+    "install_kb_hooks",
+    "kb_hooks_template",
+    "kb_init_guide",
+    "kb_list",
+    "kb_read",
+    "kb_register",
+    "kb_reindex",
+    "kb_search",
+    "kb_stat",
+    "render_hook_script",
+]

@@ -13,7 +13,7 @@ import pytest
 import yaml
 from starlette.testclient import TestClient
 
-from kb_gateway import cli, tools
+from kb_gateway import cli, tool
 from kb_gateway.config import load_registry
 from kb_gateway.server import mcp
 from kb_gateway.services.automation import AutomationService
@@ -296,14 +296,14 @@ def test_hook_install_and_offline_exit(context_factory, capsys: pytest.CaptureFi
     )
     assert exit_code == 0
     capsys.readouterr()
-    hooks_dir = tools.git_hooks_dir(repo)
+    hooks_dir = tool.git_hooks_dir(repo)
     for name in ("post-commit", "post-merge"):
         content = (hooks_dir / name).read_text(encoding="utf-8")
         assert "KB_ID=demo" in content
         assert "git-object" in content and "full" in content
         assert "kb-gateway reindex" not in content
 
-    plan = tools.kb_hooks_template(ctx, "demo", "http://127.0.0.1:1/")
+    plan = tool.kb_hooks_template(ctx, "demo", "http://127.0.0.1:1/")
     assert plan["hooks_dir"] == str(hooks_dir)
     assert plan["url"] == "http://127.0.0.1:1"
     assert {item["name"] for item in plan["files"]} == {"post-commit", "post-merge"}
@@ -313,7 +313,7 @@ def test_hook_install_and_offline_exit(context_factory, capsys: pytest.CaptureFi
     worktree = tmp_path / "linked-worktree"
     _git(repo, "worktree", "add", "-b", "feature", str(worktree))
     assert (worktree / ".git").is_file()
-    assert tools.git_hooks_dir(worktree) == hooks_dir
+    assert tool.git_hooks_dir(worktree) == hooks_dir
 
     (repo / "knowledge" / "index.md").write_text("# 触发离线 hook\n", encoding="utf-8")
     _git(repo, "add", "knowledge/index.md")
@@ -343,9 +343,9 @@ def test_hooks_template_rejects_bad_input(context_factory) -> None:
     """模板工具只接受已注册知识库与 http(s) 地址。"""
     ctx, _, _ = context_factory(mode="git-object", name="hook-errors")
     with pytest.raises(ValueError):
-        tools.kb_hooks_template(ctx, "demo", "ftp://127.0.0.1:8787")
+        tool.kb_hooks_template(ctx, "demo", "ftp://127.0.0.1:8787")
     with pytest.raises(KeyError):
-        tools.kb_hooks_template(ctx, "missing")
+        tool.kb_hooks_template(ctx, "missing")
 
 
 def test_cli_jobs_list_and_retry(context_factory, capsys: pytest.CaptureFixture[str]) -> None:

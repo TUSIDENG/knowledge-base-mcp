@@ -11,7 +11,7 @@ from pathlib import Path
 from .config import load_registry, registry_file
 from .services.indexing import index_kb
 from .storage.jobs import AutomationStore
-from .tools import install_kb_hooks, kb_list, kb_register
+from .tool import install_kb_hooks, kb_list, kb_register
 
 INIT_TEMPLATE = """version: 1
 embedding:

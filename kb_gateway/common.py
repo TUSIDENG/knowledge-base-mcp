@@ -7,10 +7,25 @@
 from __future__ import annotations
 
 import subprocess
+import sys
 from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
 
 TEXT_SUFFIXES = {".md", ".markdown", ".yaml", ".yml", ".sql", ".txt", ".json"}
+
+
+def resource_root() -> Path:
+    """返回静态资源根目录，兼容源码运行与 PyInstaller 冻结版。
+
+    Returns:
+        包含 ``scripts/`` 与 ``kb_gateway/`` 的目录；冻结版优先取 PyInstaller 的临时解包目录。
+    """
+    bundle = getattr(sys, "_MEIPASS", None)
+    if bundle:
+        return Path(bundle)
+    if getattr(sys, "frozen", False):
+        return Path(sys.executable).resolve().parent
+    return Path(__file__).resolve().parent.parent
 
 
 def run_git(repo: Path, *args: str) -> str:

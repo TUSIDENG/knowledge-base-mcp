@@ -9,9 +9,9 @@ from mcp.server.mcpserver import MCPServer
 from starlette.requests import Request
 from starlette.responses import HTMLResponse, JSONResponse, Response
 
-from . import tools
-from .services.automation import AutomationService
+from . import tool
 from .config import load_registry
+from .services.automation import AutomationService
 
 INSTRUCTIONS = (
     "本服务提供共享知识库的检索能力。step1 先调用 kb_list 确认 kb_id 与可检索分区；"
@@ -76,13 +76,13 @@ def kb_init_guide(
     check: bool = False,
 ) -> dict[str, Any]:
     """返回创建知识库的完整指引与模板（不写文件）；check=true 时只读校验指定仓库。"""
-    return _run(lambda ctx: tools.kb_init_guide(ctx, source_type, repo, knowledge_root, check))
+    return _run(lambda ctx: tool.kb_init_guide(ctx, source_type, repo, knowledge_root, check))
 
 
 @mcp.tool()
 def kb_hooks_template(kb_id: str, url: str = "http://127.0.0.1:8787") -> dict[str, Any]:
     """返回 post-commit / post-merge 脚本内容与目标路径（不写文件），由 Agent 写入本地仓库。"""
-    return _run(lambda ctx: tools.kb_hooks_template(ctx, kb_id, url))
+    return _run(lambda ctx: tool.kb_hooks_template(ctx, kb_id, url))
 
 
 @mcp.tool()
@@ -114,7 +114,7 @@ def kb_register(
         initialize_registry()
         ctx = load_registry()
     try:
-        return tools.kb_register(
+        return tool.kb_register(
             ctx,
             kb_id,
             repo=repo,
@@ -141,7 +141,7 @@ def kb_register(
 @mcp.tool()
 def kb_list(include_prefixes: bool = False) -> dict[str, Any]:
     """列出已注册知识库、向量开关、索引状态、dirty 与队列数量。"""
-    return _run(lambda ctx: tools.kb_list(ctx, include_prefixes))
+    return _run(lambda ctx: tool.kb_list(ctx, include_prefixes))
 
 
 @mcp.tool()
@@ -154,7 +154,7 @@ def kb_search(
     mode: str = "hybrid",
 ) -> dict[str, Any]:
     """在单个知识库内混合检索；prefixes 限定目录，filters 支持元数据过滤。"""
-    return _run(lambda ctx: tools.kb_search(ctx, kb_id, query, prefixes, filters, top_k, mode))
+    return _run(lambda ctx: tool.kb_search(ctx, kb_id, query, prefixes, filters, top_k, mode))
 
 
 @mcp.tool()
@@ -165,13 +165,13 @@ def kb_read(
     with_frontmatter: bool = True,
 ) -> dict[str, Any]:
     """按 path 或 doc_id 读取文档原文与 front matter。"""
-    return _run(lambda ctx: tools.kb_read(ctx, kb_id, path, doc_id, with_frontmatter))
+    return _run(lambda ctx: tool.kb_read(ctx, kb_id, path, doc_id, with_frontmatter))
 
 
 @mcp.tool()
 def kb_stat(kb_id: str, prefixes: list[str] | None = None) -> dict[str, Any]:
     """返回单库文档统计、observed/indexed 版本、dirty、队列计数与最后错误。"""
-    return _run(lambda ctx: tools.kb_stat(ctx, kb_id, prefixes))
+    return _run(lambda ctx: tool.kb_stat(ctx, kb_id, prefixes))
 
 
 @mcp.tool()
@@ -182,7 +182,7 @@ def kb_reindex(kb_id: str, ref: str | None = None, full: bool = False) -> dict[s
             return automation.enqueue(kb_id, ref=ref, full=full, source="mcp")
         except (KeyError, ValueError, FileNotFoundError, RuntimeError) as exc:
             return {"error": str(exc).strip("'\"")}
-    return _run(lambda ctx: tools.kb_reindex(ctx, kb_id, ref, full))
+    return _run(lambda ctx: tool.kb_reindex(ctx, kb_id, ref, full))
 
 
 _INDEX_PAGE = """<!doctype html>
@@ -281,7 +281,7 @@ async def api_index_status(request: Request) -> Response:
     """返回指定知识库的实时索引状态。"""
     try:
         kb_id = request.path_params["kb_id"]
-        return JSONResponse(tools.kb_stat(load_registry(), kb_id))
+        return JSONResponse(tool.kb_stat(load_registry(), kb_id))
     except (KeyError, ValueError, FileNotFoundError, RuntimeError) as exc:
         return _api_error(exc)
 
@@ -334,7 +334,7 @@ async def api_reindex(request: Request) -> Response:
 async def api_index_page(request: Request) -> Response:
     """展示所有注册知识库和最近任务，操作均复用异步管理 API。"""
     try:
-        listing = tools.kb_list(load_registry())
+        listing = tool.kb_list(load_registry())
         initial = json.dumps(listing["knowledge_bases"], ensure_ascii=False).replace("<", "\\u003c")
         return HTMLResponse(_INDEX_PAGE.replace("__KBS__", initial))
     except (KeyError, ValueError, FileNotFoundError, RuntimeError) as exc:

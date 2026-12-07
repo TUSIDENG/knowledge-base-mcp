@@ -3,7 +3,7 @@ import json
 import yaml
 import pytest
 
-from kb_gateway import cli, tools
+from kb_gateway import cli, tool
 from kb_gateway.config import load_registry
 from kb_gateway.services.indexing import index_kb
 
@@ -86,13 +86,13 @@ def test_index_list_and_search(context) -> None:
     report = index_kb(ctx, ctx.kb("demo"), full=True)
     assert report.added == 3 and report.chunks > 0
 
-    listing = tools.kb_list(ctx, include_prefixes=True)
+    listing = tool.kb_list(ctx, include_prefixes=True)
     item = listing["knowledge_bases"][0]
     assert item["doc_count"] == 3
     assert item["status"] == "ready"
     assert item["prefixes"] == ["api"]
 
-    result = tools.kb_search(ctx, "demo", "订单同步 幂等", prefixes=["api"], top_k=3, mode="hybrid")
+    result = tool.kb_search(ctx, "demo", "订单同步 幂等", prefixes=["api"], top_k=3, mode="hybrid")
     assert result["effective_mode"] == "hybrid"
     assert result["results"], "应检索到订单同步文档"
     top = result["results"][0]
@@ -106,13 +106,13 @@ def test_read_by_path_and_doc_id(context) -> None:
     ctx, _repo, _api = context
     index_kb(ctx, ctx.kb("demo"), full=True)
 
-    doc = tools.kb_read(ctx, kb_id="demo", path="api/order-sync.md", with_frontmatter=False)
+    doc = tool.kb_read(ctx, kb_id="demo", path="api/order-sync.md", with_frontmatter=False)
     assert doc["indexed"] is True
     assert doc["front_matter"]["doc_type"] == "contract"
     assert "# 订单同步契约" in doc["content"]
     assert not doc["content"].lstrip().startswith("---")
 
-    by_id = tools.kb_read(ctx, doc_id=doc["doc_id"], with_frontmatter=True)
+    by_id = tool.kb_read(ctx, doc_id=doc["doc_id"], with_frontmatter=True)
     assert by_id["path"] == doc["path"]
     assert by_id["content"].startswith("---")
 
@@ -126,19 +126,19 @@ def test_incremental_and_delete(context) -> None:
     report = index_kb(ctx, ctx.kb("demo"))
     assert report.updated == 1
     assert report.deleted == 1
-    assert tools.kb_list(ctx)["knowledge_bases"][0]["doc_count"] == 2
+    assert tool.kb_list(ctx)["knowledge_bases"][0]["doc_count"] == 2
 
 
 def test_prefix_outside_partitions_rejected(context) -> None:
     ctx, _repo, _api = context
     index_kb(ctx, ctx.kb("demo"), full=True)
     with pytest.raises(ValueError):
-        tools.kb_search(ctx, "demo", "订单", prefixes=["adr"])
+        tool.kb_search(ctx, "demo", "订单", prefixes=["adr"])
 
 
 def test_init_guide_check(context) -> None:
     ctx, repo, _api = context
-    guide = tools.kb_init_guide(ctx, source_type="embedded", repo=str(repo), check=True)
+    guide = tool.kb_init_guide(ctx, source_type="embedded", repo=str(repo), check=True)
     assert "front matter" in guide["guide"].lower()
     assert guide["checks"]
     levels = {check["code"]: check["level"] for check in guide["checks"]}
@@ -149,7 +149,7 @@ def test_init_guide_check(context) -> None:
 def test_register_new_knowledge_base(context) -> None:
     """注册新库时写入注册表，并补全与 CLI 一致的默认值。"""
     ctx, repo, _api = context
-    result = tools.kb_register(ctx, "docs2", repo=str(repo), knowledge_root="knowledge")
+    result = tool.kb_register(ctx, "docs2", repo=str(repo), knowledge_root="knowledge")
 
     assert result["action"] == "created"
     entry = result["knowledge_base"]
@@ -160,15 +160,15 @@ def test_register_new_knowledge_base(context) -> None:
 
     reloaded = load_registry(ctx.file)
     assert reloaded.kb("docs2").knowledge_root == "knowledge"
-    assert {item["kb_id"] for item in tools.kb_list(reloaded)["knowledge_bases"]} == {"demo", "docs2"}
+    assert {item["kb_id"] for item in tool.kb_list(reloaded)["knowledge_bases"]} == {"demo", "docs2"}
 
 
 def test_register_updates_only_given_fields(context) -> None:
     """更新已有库时只覆盖显式传入的字段。"""
     ctx, repo, _api = context
-    tools.kb_register(ctx, "docs2", repo=str(repo), knowledge_root="knowledge")
+    tool.kb_register(ctx, "docs2", repo=str(repo), knowledge_root="knowledge")
 
-    result = tools.kb_register(ctx, "docs2", vector_enabled=False, display_name="文档二")
+    result = tool.kb_register(ctx, "docs2", vector_enabled=False, display_name="文档二")
 
     assert result["action"] == "updated"
     entry = result["knowledge_base"]
@@ -182,9 +182,9 @@ def test_register_rejects_missing_repo_and_invalid_id(context) -> None:
     """新增时必须提供存在的仓库目录，非法 kb_id 不落盘。"""
     ctx, _repo, _api = context
     with pytest.raises(FileNotFoundError):
-        tools.kb_register(ctx, "missing", repo=str(ctx.base_dir / "nope"))
+        tool.kb_register(ctx, "missing", repo=str(ctx.base_dir / "nope"))
     with pytest.raises(ValueError):
-        tools.kb_register(ctx, "bad id!", repo=".")
+        tool.kb_register(ctx, "bad id!", repo=".")
     assert "bad id!" not in ctx.file.read_text(encoding="utf-8")
 
 
@@ -220,7 +220,7 @@ def test_register_can_install_hooks_without_git(context) -> None:
     ctx, repo, _api = context
     (repo / ".git" / "hooks").mkdir(parents=True)
 
-    result = tools.kb_register(
+    result = tool.kb_register(
         ctx,
         "docs2",
         repo=str(repo),
@@ -241,7 +241,7 @@ def test_register_can_install_hooks_without_git(context) -> None:
 def test_register_hooks_error_does_not_rollback_registry(context) -> None:
     """非 Git 仓库装 hook 失败只返回错误，注册结果仍然保留。"""
     ctx, repo, _api = context
-    result = tools.kb_register(ctx, "docs2", repo=str(repo), knowledge_root="knowledge", install_hooks=True)
+    result = tool.kb_register(ctx, "docs2", repo=str(repo), knowledge_root="knowledge", install_hooks=True)
 
     assert result["action"] == "created"
     assert result["hooks"]["installed"] == []
@@ -259,9 +259,9 @@ def test_hooks_dir_resolves_gitdir_and_commondir(tmp_path) -> None:
     worktree.mkdir()
     (worktree / ".git").write_text(f"gitdir: {worktree_git}\n", encoding="utf-8")
 
-    assert tools.git_hooks_dir(worktree) == (main_git / "hooks").resolve()
+    assert tool.git_hooks_dir(worktree) == (main_git / "hooks").resolve()
 
     plain = tmp_path / "plain"
     plain.mkdir()
     with pytest.raises(RuntimeError):
-        tools.git_hooks_dir(plain)
+        tool.git_hooks_dir(plain)
