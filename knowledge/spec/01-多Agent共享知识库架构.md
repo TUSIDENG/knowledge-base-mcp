@@ -13,7 +13,7 @@ related: [spec/02-Branch与Worktree与内嵌知识库.md, decisions/adr-003-向�
 > 适用场景：个人 / 小团队，维护多个独立项目（如 ERP 中台 + OMS + RPS + PDM），需要多个编码 Agent 各自开发或由一个调度 Agent 统一编排并行开发，所有 Agent 共享同一套项目知识库。
 > 配套文档：《Branch + Worktree 与内嵌知识库搭配使用指南》
 >
-> 实现状态（2026-11-25）：P0–P2 已落地。当前默认 hybrid 检索，BM25 分块持久化在 SQLite；自动化由 `automation.py` / `automation_store.py` 提供，以 KB/ref 增量任务包裹 `index_kb` 的文档级哈希增量。watcher 采用 1 秒主工作区轮询、5 秒去抖和 15 分钟对账；HTTP 服务同时提供 MCP、索引 API 与状态页（默认 8787）。P3 起的提案、编排、模型代次和图片向量仍以本文目标设计为准，尚未实现。
+> 实现状态（2026-12-08）：P0–P2 已落地。当前默认 hybrid 检索，BM25 分块持久化在 SQLite；自动化由 `services/automation.py` / `storage/jobs.py` 提供，以 KB/ref 增量任务包裹 `index_kb` 的文档级哈希增量。watcher 采用 1 秒主工作区轮询、5 秒去抖和 15 分钟对账；HTTP 服务同时提供 MCP、索引 API 与状态页（默认 8787），状态页使用 Jinja2 模板与静态资源。代码已按 config / core / storage / services / tool / api 分层，正文中的文件名与结构图为设计时快照，不再逐处回改。P3 起的提案、编排、模型代次和图片向量仍以本文目标设计为准，尚未实现。
 
 ---
 

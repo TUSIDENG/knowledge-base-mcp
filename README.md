@@ -80,15 +80,25 @@ knowledge-base-mcp/
 │   ├── spec/                     # 冻结设计文档（contract 级）
 │   │   ├── 01-多Agent共享知识库架构.md
 │   │   └── 02-Branch与Worktree与内嵌知识库.md
-│   ├── decisions/                # ADR 与选型记录
-│   └── _draft/                   # 草稿区
+│   ├── guides/                   # 接入配置与使用指南
+│   └── decisions/                # ADR 与选型记录
 │
 └── 代码目录
-    ├── pyproject.toml + uv.lock   # uv 项目；local-models 为可选 extra
-    ├── kb_gateway/               # registry / indexer / BM25 + RRF / automation / MCP + Web
+    ├── pyproject.toml + uv.lock   # uv 项目；local-models 为可选 extra；jinja2 用于 Web 模板
+    ├── kb_gateway/
+    │   ├── common.py             # 通用工具：run_git / matches_glob / as_str_list / now_iso / resource_root
+    │   ├── config/               # 配置层：models（注册表模型）+ registry（上下文与 YAML 加载保存）
+    │   ├── core/                 # 纯逻辑层：chunker / parser / bm25 / embedder
+    │   ├── storage/              # 持久化层：vector（LanceDB）/ state（SQLite 状态）/ jobs（任务队列）
+    │   ├── services/             # 用例编排层：indexing / search / automation
+    │   ├── tool/                 # MCP 工具实现：guides / hooks / register / status / search / read / reindex
+    │   ├── api/                  # 协议适配层：mcp_tools（MCP 声明）/ http（REST 路由）/ app（组装与 serve）
+    │   │   └── web/              # Jinja2 模板（templates）与 CSS/JS 静态资源（static）
+    │   ├── cli.py                # 命令行入口
+    │   └── desktop.py            # 桌面控制台
     ├── scripts/git_hooks/        # post-commit / post-merge 异步通知模板
-    ├── orchestrator/             # P4 规划：worktree / blackboard / artifacts / merger
-    ├── workers/                  # P4 规划：WorkerAdapter 与各 Agent 适配器
+    ├── tests/                    # pytest 套件
+    ├── packaging/                # PyInstaller spec 与构建脚本
     └── config/                   # kb_registry.yaml；授权与编排配置仍属后续阶段
 ```
 
