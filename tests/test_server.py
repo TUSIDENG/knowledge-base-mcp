@@ -2,7 +2,9 @@
 
 import asyncio
 
-from kb_gateway.server import mcp
+from starlette.testclient import TestClient
+
+from kb_gateway.api import mcp
 
 
 def test_mcp_tools_registered() -> None:
@@ -53,3 +55,27 @@ def test_call_kb_list_tool(monkeypatch, tmp_path) -> None:
     monkeypatch.setenv("KB_CONFIG", str(registry))
     result = asyncio.run(mcp.call_tool("kb_list", {"include_prefixes": False}))
     assert not result.is_error
+
+
+def test_web_page_uses_templates_and_static(monkeypatch, tmp_path) -> None:
+    """首页由 Jinja2 模板渲染，CSS/JS 走静态路由，目录穿越与缺失资源返回 404。"""
+    registry = tmp_path / "kb_registry.yaml"
+    registry.write_text("version: 1\nknowledge_bases: []\n", encoding="utf-8")
+    monkeypatch.setenv("KB_CONFIG", str(registry))
+
+    client = TestClient(mcp.streamable_http_app())
+    try:
+        page = client.get("/")
+        assert page.status_code == 200
+        assert 'href="/static/index.css"' in page.text
+        assert 'src="/static/index.js"' in page.text
+        assert "const kbs = [];" in page.text
+        assert "__KBS__" not in page.text
+
+        assert client.get("/static/index.css").status_code == 200
+        js = client.get("/static/index.js")
+        assert js.status_code == 200 and "setInterval(refresh, 3000)" in js.text
+        assert client.get("/static/../templates/index.html").status_code == 404
+        assert client.get("/static/missing.js").status_code == 404
+    finally:
+        client.close()

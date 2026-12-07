@@ -122,7 +122,7 @@ def _cmd_list(args: argparse.Namespace) -> int:
 def _cmd_serve(args: argparse.Namespace) -> int:
     if args.config:
         os.environ["KB_CONFIG"] = str(Path(args.config).expanduser())
-    from .server import serve
+    from .api import serve
 
     serve(transport=args.transport, host=args.host, port=args.port, watch=args.watch)
     return 0

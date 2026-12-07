@@ -15,7 +15,7 @@ from starlette.testclient import TestClient
 
 from kb_gateway import cli, tool
 from kb_gateway.config import load_registry
-from kb_gateway.server import mcp
+from kb_gateway.api import mcp
 from kb_gateway.services.automation import AutomationService
 from kb_gateway.services.indexing import IndexReport
 from kb_gateway.services.search import search
