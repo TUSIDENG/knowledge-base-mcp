@@ -8,6 +8,7 @@ import re
 import httpx
 
 from .bm25 import bm25_search
+from .common import as_str_list
 from .embedder import Embedder, build_embedder
 from .registry import KnowledgeBase, RegistryContext
 from .store import StateStore, VectorStore
@@ -57,7 +58,7 @@ def build_where(filters: dict | None, prefixes: list[str]) -> str | None:
 
     statuses = filters.get("status")
     if statuses:
-        values = ", ".join(_quote(str(item)) for item in _as_list(statuses))
+        values = ", ".join(_quote(str(item)) for item in as_str_list(statuses))
         clauses.append(f"status IN ({values})")
     else:
         clauses.append("status != 'deprecated'")
@@ -80,12 +81,6 @@ def build_where(filters: dict | None, prefixes: list[str]) -> str | None:
         clauses.append("(" + " OR ".join([*equals, *likes]) + ")")
 
     return " AND ".join(clauses) if clauses else None
-
-
-def _as_list(value: object) -> list[str]:
-    if isinstance(value, list):
-        return [str(item) for item in value]
-    return [str(value)]
 
 
 def _snippet(content: str, limit: int = 200) -> str:

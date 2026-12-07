@@ -3,17 +3,15 @@
 from __future__ import annotations
 
 import hashlib
-import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 
 from .chunker import Chunk, chunk_markdown, chunk_plain
+from .common import TEXT_SUFFIXES, as_str_list, matches_glob, run_git
 from .embedder import build_embedder
 from .parser import first_heading, parse_markdown
 from .registry import EmbeddingProfile, KnowledgeBase, RegistryContext
 from .store import StateStore, VectorStore
-
-TEXT_SUFFIXES = {".md", ".markdown", ".yaml", ".yml", ".sql", ".txt", ".json"}
 
 
 @dataclass
@@ -65,28 +63,6 @@ def _vector_hash(profile: EmbeddingProfile, content_hash: str) -> str:
     return _sha256(generation)
 
 
-def _matches(path: str, patterns: list[str]) -> bool:
-    probe = PurePosixPath(path)
-    for pattern in patterns:
-        if probe.match(pattern) or (pattern.startswith("**/") and probe.match(pattern[3:])):
-            return True
-    return False
-
-
-def _git(repo: Path, *args: str) -> str:
-    completed = subprocess.run(
-        ["git", "-C", str(repo), *args],
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        check=False,
-    )
-    if completed.returncode != 0:
-        raise RuntimeError(f"git {' '.join(args)} 失败：{completed.stderr.strip()[:300]}")
-    return completed.stdout
-
-
 def _filesystem_docs(kb: KnowledgeBase, ctx: RegistryContext, report: IndexReport) -> tuple[list[SourceDoc], str]:
     repo = ctx.repo_path(kb)
     scan_root = ctx.scan_root(kb)
@@ -98,7 +74,7 @@ def _filesystem_docs(kb: KnowledgeBase, ctx: RegistryContext, report: IndexRepor
             continue
         scan_rel = file.relative_to(scan_root).as_posix()
         repo_rel = file.resolve().relative_to(repo).as_posix()
-        if not _matches(scan_rel, kb.include) or _matches(scan_rel, kb.exclude):
+        if not matches_glob(scan_rel, kb.include) or matches_glob(scan_rel, kb.exclude):
             continue
         if file.suffix.lower() not in TEXT_SUFFIXES:
             report.errors.append(f"跳过不支持的文件类型：{repo_rel}")
@@ -118,9 +94,9 @@ def _filesystem_docs(kb: KnowledgeBase, ctx: RegistryContext, report: IndexRepor
 
 def _git_docs(kb: KnowledgeBase, ctx: RegistryContext, report: IndexReport) -> tuple[list[SourceDoc], str]:
     repo = ctx.repo_path(kb)
-    commit = _git(repo, "rev-parse", f"{kb.index_ref}^{{commit}}").strip()
+    commit = run_git(repo, "rev-parse", f"{kb.index_ref}^{{commit}}").strip()
     root = kb.knowledge_root.strip("./")
-    paths = _git(
+    paths = run_git(
         repo, "-c", "core.quotepath=false", "ls-tree", "-r", "-z", "--name-only", commit, "--", root or "."
     ).split("\0")
     scan_root = ctx.scan_root(kb)
@@ -130,9 +106,9 @@ def _git_docs(kb: KnowledgeBase, ctx: RegistryContext, report: IndexReport) -> t
         if file.suffix.lower() not in TEXT_SUFFIXES:
             continue
         scan_rel = PurePosixPath(repo_rel).relative_to(root).as_posix() if root else repo_rel
-        if not _matches(scan_rel, kb.include) or _matches(scan_rel, kb.exclude):
+        if not matches_glob(scan_rel, kb.include) or matches_glob(scan_rel, kb.exclude):
             continue
-        text = _git(repo, "show", f"{commit}:{repo_rel}")
+        text = run_git(repo, "show", f"{commit}:{repo_rel}")
         docs.append(
             SourceDoc(
                 path=repo_rel,
@@ -143,14 +119,6 @@ def _git_docs(kb: KnowledgeBase, ctx: RegistryContext, report: IndexReport) -> t
             )
         )
     return docs, f"{kb.index_ref}@{commit[:12]}"
-
-
-def _as_list(value: object) -> list[str]:
-    if isinstance(value, list):
-        return [str(item) for item in value]
-    if isinstance(value, str) and value:
-        return [value]
-    return []
 
 
 def _doc_type(partition: str) -> str:
@@ -211,8 +179,8 @@ def _build_rows(
                 "enriched": enriched,
                 "doc_type": str(front.get("doc_type") or _doc_type(partition)),
                 "status": str(front.get("status") or "active"),
-                "domain": ", ".join(_as_list(front.get("domain"))),
-                "systems": ", ".join(_as_list(front.get("systems"))),
+                "domain": ", ".join(as_str_list(front.get("domain"))),
+                "systems": ", ".join(as_str_list(front.get("systems"))),
                 "version": str(front.get("version") or ""),
                 "authority": authority,
                 "authoritative": authority == "contract",
@@ -235,8 +203,8 @@ def read_source(ctx: RegistryContext, kb: KnowledgeBase, path: str) -> tuple[str
     """返回 (正文, git_ref)；git-object 模式读取已索引的 ref，保证与索引一致。"""
     if kb.index_mode == "git-object":
         repo = ctx.repo_path(kb)
-        commit = _git(repo, "rev-parse", f"{kb.index_ref}^{{commit}}").strip()
-        return _git(repo, "show", f"{commit}:{path}"), f"{kb.index_ref}@{commit[:12]}"
+        commit = run_git(repo, "rev-parse", f"{kb.index_ref}^{{commit}}").strip()
+        return run_git(repo, "show", f"{commit}:{path}"), f"{kb.index_ref}@{commit[:12]}"
     file = ctx.repo_path(kb) / PurePosixPath(path)
     return file.read_text(encoding="utf-8", errors="replace"), "worktree"
 

@@ -1,7 +1,9 @@
+import json
+
 import yaml
 import pytest
 
-from kb_gateway import tools
+from kb_gateway import cli, tools
 from kb_gateway.indexer import index_kb
 from kb_gateway.registry import load_registry
 
@@ -184,6 +186,33 @@ def test_register_rejects_missing_repo_and_invalid_id(context) -> None:
     with pytest.raises(ValueError):
         tools.kb_register(ctx, "bad id!", repo=".")
     assert "bad id!" not in ctx.file.read_text(encoding="utf-8")
+
+
+def test_cli_kb_add_shares_register_validation(context, capsys) -> None:
+    """CLI kb add 与 MCP kb_register 共用同一入口，校验与默认值完全一致。"""
+    ctx, repo, _api = context
+
+    # 非法 kb_id 与 MCP 一样被拒绝，且不落盘
+    assert cli.main(["--config", str(ctx.file), "kb", "add", "--id", "bad id!", "--repo", str(repo)]) == 1
+    assert "bad id!" in capsys.readouterr().out
+    assert "bad id!" not in ctx.file.read_text(encoding="utf-8")
+
+    # 正常新增：写回绝对路径与统一默认值，并附仓库检查结果
+    assert cli.main(
+        ["--config", str(ctx.file), "kb", "add", "--id", "docs2", "--repo", str(repo), "--knowledge-root", "knowledge"]
+    ) == 0
+    output = json.loads(capsys.readouterr().out)
+    added = output["added"]
+    assert added["repo"] == str(repo.resolve())
+    assert added["index_mode"] == "filesystem"
+    assert added["default_write"] == "proposal_only"
+    assert added["display_name"] == "docs2"
+    assert "checks" in output
+    assert load_registry(ctx.file).kb("docs2").knowledge_root == "knowledge"
+
+    # 重复注册保持 CLI 的 add 语义，直接报错而不是转为更新
+    assert cli.main(["--config", str(ctx.file), "kb", "add", "--id", "docs2", "--repo", str(repo)]) == 1
+    assert "已存在" in capsys.readouterr().out
 
 
 def test_register_can_install_hooks_without_git(context) -> None:

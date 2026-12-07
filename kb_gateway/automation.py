@@ -5,7 +5,6 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
-import subprocess
 import threading
 import time
 import uuid
@@ -13,27 +12,11 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 
 from .automation_store import AutomationStore
-from .indexer import TEXT_SUFFIXES, index_kb
+from .common import TEXT_SUFFIXES, matches_glob, run_git
+from .indexer import index_kb
 from .registry import KnowledgeBase, RegistryContext, load_registry
 
 _LOGGER = logging.getLogger(__name__)
-
-
-def _matches(path: str, patterns: list[str]) -> bool:
-    """按索引器的 glob 语义匹配知识库相对路径。
-
-    Args:
-        path: 使用 POSIX 分隔符的相对路径。
-        patterns: 注册表中的 include 或 exclude 规则。
-
-    Returns:
-        任一规则命中时为真。
-    """
-    probe = PurePosixPath(path)
-    return any(
-        probe.match(pattern) or (pattern.startswith("**/") and probe.match(pattern[3:]))
-        for pattern in patterns
-    )
 
 
 def _eligible(repo_rel: str, kb: KnowledgeBase) -> bool:
@@ -57,33 +40,7 @@ def _eligible(repo_rel: str, kb: KnowledgeBase) -> bool:
             return False
     else:
         scan_rel = path.as_posix()
-    return _matches(scan_rel, kb.include) and not _matches(scan_rel, kb.exclude)
-
-
-def _git(repo: Path, *args: str) -> str:
-    """在主仓库执行只读 Git 命令并返回标准输出。
-
-    Args:
-        repo: 注册表指向的主仓库路径。
-        args: Git 子命令参数。
-
-    Returns:
-        UTF-8 标准输出。
-
-    Raises:
-        RuntimeError: Git 命令执行失败。
-    """
-    completed = subprocess.run(
-        ["git", "-C", str(repo), *args],
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        check=False,
-    )
-    if completed.returncode != 0:
-        raise RuntimeError(f"git {' '.join(args)} 失败：{completed.stderr.strip()[:300]}")
-    return completed.stdout
+    return matches_glob(scan_rel, kb.include) and not matches_glob(scan_rel, kb.exclude)
 
 
 def _current_rev(ctx: RegistryContext, kb: KnowledgeBase, ref: str) -> str:
@@ -97,7 +54,7 @@ def _current_rev(ctx: RegistryContext, kb: KnowledgeBase, ref: str) -> str:
     Returns:
         完整 commit SHA。
     """
-    return _git(ctx.repo_path(kb), "rev-parse", f"{ref}^{{commit}}").strip()
+    return run_git(ctx.repo_path(kb), "rev-parse", f"{ref}^{{commit}}").strip()
 
 
 def _filesystem_snapshot(ctx: RegistryContext, kb: KnowledgeBase) -> tuple[str, dict[str, str]]:
@@ -141,7 +98,7 @@ def _git_dirty(ctx: RegistryContext, kb: KnowledgeBase) -> dict[str, str]:
         仓库相对路径到 Git 状态码的映射。
     """
     root = kb.knowledge_root.strip("./") or "."
-    output = _git(
+    output = run_git(
         ctx.repo_path(kb),
         "-c",
         "core.quotepath=false",

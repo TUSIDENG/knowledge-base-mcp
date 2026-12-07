@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import sqlite3
 import warnings
-from datetime import datetime, timezone
 from pathlib import Path
 
 import lancedb
 import pyarrow as pa
+
+from .common import now_iso
 
 _FIELDS: list[tuple[str, pa.DataType]] = [
     ("kb_id", pa.string()),
@@ -39,10 +40,6 @@ _CHUNK_COLUMNS = tuple(name for name, _ in _FIELDS)
 
 def _schema(dim: int) -> pa.Schema:
     return pa.schema([*_FIELDS, ("vector", pa.list_(pa.float32(), dim))])
-
-
-def _now() -> str:
-    return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
 class VectorStore:
@@ -197,7 +194,7 @@ class StateStore:
                 content_hash,
                 git_ref,
                 chunk_count,
-                _now(),
+                now_iso(),
                 vector_hash,
                 int(vector_ready),
             ),
@@ -300,7 +297,7 @@ class StateStore:
                 chunk_count = excluded.chunk_count,
                 vector_dim = excluded.vector_dim
             """,
-            (kb_id, _now(), rev, doc_count, chunk_count, vector_dim),
+            (kb_id, now_iso(), rev, doc_count, chunk_count, vector_dim),
         )
 
     def kb_state(self, kb_id: str) -> sqlite3.Row | None:

@@ -10,8 +10,8 @@ from pathlib import Path
 
 from .automation_store import AutomationStore
 from .indexer import index_kb
-from .registry import load_raw, load_registry, registry_file, save_raw
-from .tools import install_kb_hooks, kb_list
+from .registry import load_registry, registry_file
+from .tools import install_kb_hooks, kb_list, kb_register
 
 INIT_TEMPLATE = """version: 1
 embedding:
@@ -68,34 +68,31 @@ def _cmd_init(args: argparse.Namespace) -> int:
 
 
 def _cmd_kb_add(args: argparse.Namespace) -> int:
-    path = Path(args.config).expanduser() if args.config else registry_file()
-    if not path.exists():
-        _print({"error": f"注册表不存在：{path}"})
-        return 1
-    data = load_raw(path)
-    items = data.setdefault("knowledge_bases", [])
-    if any(item.get("kb_id") == args.id for item in items):
+    """注册新知识库，与 MCP kb_register 共用同一套校验与默认值。
+
+    Args:
+        args: CLI 参数，包含 id、repo、source_type 等注册选项。
+
+    Returns:
+        进程退出码；kb_id 重复时返回 1。
+    """
+    ctx = load_registry(args.config)
+    if any(kb.kb_id == args.id for kb in ctx.registry.knowledge_bases):
         _print({"error": f"kb_id 已存在：{args.id}"})
         return 1
-    entry = {
-        "kb_id": args.id,
-        "display_name": args.display_name or args.id,
-        "source_type": args.source_type,
-        "repo": args.repo,
-        "knowledge_root": args.knowledge_root,
-        "index_mode": args.index_mode
-        or ("git-object" if args.source_type == "embedded" else "filesystem"),
-        "index_ref": args.index_ref,
-        "serve_refs": [args.index_ref],
-        "default_authority": args.authority,
-        "default_write": "proposal_only" if args.source_type == "external" else "no",
-        "vector_enabled": not args.no_vector,
-        "include": ["**/*.md"],
-        "exclude": ["**/.obsidian/**", "**/.trash/**"],
-    }
-    items.append(entry)
-    save_raw(path, data)
-    _print({"added": entry, "registry": str(path)})
+    result = kb_register(
+        ctx,
+        args.id,
+        repo=args.repo,
+        knowledge_root=args.knowledge_root,
+        source_type=args.source_type,
+        index_mode=args.index_mode,
+        index_ref=args.index_ref,
+        display_name=args.display_name or args.id,
+        vector_enabled=not args.no_vector,
+        default_authority=args.authority,
+    )
+    _print({"added": result["knowledge_base"], "registry": result["registry"], "checks": result["checks"]})
     return 0
 
 

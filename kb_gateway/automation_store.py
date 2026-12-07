@@ -7,17 +7,13 @@ import sqlite3
 import time
 import uuid
 from contextlib import contextmanager
-from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterator
 
+from .common import now_iso
+
 JOB_STATUSES = ("queued", "running", "retry_wait", "succeeded", "failed")
 ACTIVE_STATUSES = ("queued", "running", "retry_wait")
-
-
-def _now_iso() -> str:
-    """返回带时区的 UTC 时间，供人工排查和 API 展示。"""
-    return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
 def _job_dict(row: sqlite3.Row) -> dict[str, Any]:
@@ -159,7 +155,7 @@ class AutomationStore:
             已创建或去重命中的任务；`deduplicated` 表明是否复用任务。
         """
         now = time.time()
-        stamp = _now_iso()
+        stamp = now_iso()
         dedupe_key = f"reindex:{kb_id}:{ref}"
         with self._connection(write=True) as conn:
             self._ensure_state(conn, kb_id, ref, stamp)
@@ -341,7 +337,7 @@ class AutomationStore:
             恢复为 queued 的任务数量。
         """
         current = time.time() if now is None else now
-        stamp = _now_iso()
+        stamp = now_iso()
         with self._connection(write=True) as conn:
             cursor = conn.execute(
                 """
@@ -365,7 +361,7 @@ class AutomationStore:
             新 running 任务；没有可执行任务时返回 None。
         """
         now = time.time()
-        stamp = _now_iso()
+        stamp = now_iso()
         with self._connection(write=True) as conn:
             conn.execute(
                 """
@@ -419,7 +415,7 @@ class AutomationStore:
         Raises:
             ValueError: 任务不再由该 worker 持有。
         """
-        stamp = _now_iso()
+        stamp = now_iso()
         with self._connection(write=True) as conn:
             row = conn.execute("SELECT * FROM automation_jobs WHERE job_id = ?", (job_id,)).fetchone()
             if row is None or row["status"] != "running" or row["lease_owner"] != owner:
@@ -458,7 +454,7 @@ class AutomationStore:
             更新后的 retry_wait 或 failed 任务。
         """
         now = time.time()
-        stamp = _now_iso()
+        stamp = now_iso()
         with self._connection(write=True) as conn:
             row = conn.execute("SELECT * FROM automation_jobs WHERE job_id = ?", (job_id,)).fetchone()
             if row is None or row["status"] != "running" or row["lease_owner"] != owner:
@@ -497,7 +493,7 @@ class AutomationStore:
             ValueError: 当前状态不允许手工重试。
         """
         now = time.time()
-        stamp = _now_iso()
+        stamp = now_iso()
         with self._connection(write=True) as conn:
             row = conn.execute("SELECT * FROM automation_jobs WHERE job_id = ?", (job_id,)).fetchone()
             if row is None:
@@ -543,7 +539,7 @@ class AutomationStore:
             observed_rev: 当前提交哈希或内容指纹。
             content_fingerprint: watcher 的稳定内容指纹。
         """
-        stamp = _now_iso()
+        stamp = now_iso()
         with self._connection(write=True) as conn:
             self._ensure_state(conn, kb_id, ref, stamp)
             conn.execute(
@@ -573,7 +569,7 @@ class AutomationStore:
             paths: 变更的仓库相对路径。
             content_fingerprint: 当前 dirty 状态的指纹。
         """
-        stamp = _now_iso()
+        stamp = now_iso()
         with self._connection(write=True) as conn:
             self._ensure_state(conn, kb_id, ref, stamp)
             conn.execute(
@@ -600,7 +596,7 @@ class AutomationStore:
             kb_id: 知识库标识。
             ref: 主索引 ref。
         """
-        stamp = _now_iso()
+        stamp = now_iso()
         with self._connection(write=True) as conn:
             self._ensure_state(conn, kb_id, ref, stamp)
             conn.execute(
@@ -616,7 +612,7 @@ class AutomationStore:
             ref: 主索引 ref。
             error: 可读错误信息。
         """
-        stamp = _now_iso()
+        stamp = now_iso()
         with self._connection(write=True) as conn:
             self._ensure_state(conn, kb_id, ref, stamp)
             conn.execute(

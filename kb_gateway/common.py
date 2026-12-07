@@ -1,0 +1,80 @@
+"""跨模块共享的通用小工具，仅包含与业务无关的纯函数与常量。
+
+集中放置此前在 indexer / automation / search / store / automation_store 中
+重复实现的 Git 调用、glob 匹配、列表归一化与时间戳函数，避免多份拷贝漂移。
+"""
+
+from __future__ import annotations
+
+import subprocess
+from datetime import datetime, timezone
+from pathlib import Path, PurePosixPath
+
+TEXT_SUFFIXES = {".md", ".markdown", ".yaml", ".yml", ".sql", ".txt", ".json"}
+
+
+def run_git(repo: Path, *args: str) -> str:
+    """在指定仓库执行只读 Git 命令并返回标准输出。
+
+    Args:
+        repo: 仓库路径。
+        args: Git 子命令参数。
+
+    Returns:
+        UTF-8 标准输出。
+
+    Raises:
+        RuntimeError: Git 命令执行失败。
+    """
+    completed = subprocess.run(
+        ["git", "-C", str(repo), *args],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        check=False,
+    )
+    if completed.returncode != 0:
+        raise RuntimeError(f"git {' '.join(args)} 失败：{completed.stderr.strip()[:300]}")
+    return completed.stdout
+
+
+def matches_glob(path: str, patterns: list[str]) -> bool:
+    """按索引器的 glob 语义匹配知识库相对路径。
+
+    ``**/`` 前缀的规则同时匹配根目录下的文件，弥补 PurePosixPath.match
+    默认不覆盖根目录命中的行为。
+
+    Args:
+        path: 使用 POSIX 分隔符的相对路径。
+        patterns: 注册表中的 include 或 exclude 规则。
+
+    Returns:
+        任一规则命中时为真。
+    """
+    probe = PurePosixPath(path)
+    return any(
+        probe.match(pattern) or (pattern.startswith("**/") and probe.match(pattern[3:]))
+        for pattern in patterns
+    )
+
+
+def as_str_list(value: object) -> list[str]:
+    """把标量或列表归一化为字符串列表。
+
+    Args:
+        value: 任意 YAML 解析结果或过滤参数。
+
+    Returns:
+        列表时逐项转字符串；非空字符串时包装为单元素列表；其余返回空列表。
+    """
+    if isinstance(value, list):
+        return [str(item) for item in value]
+    if isinstance(value, str) and value:
+        return [value]
+    return []
+
+
+def now_iso() -> str:
+    """返回带时区的 UTC 时间，供人工排查和 API 展示。"""
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
