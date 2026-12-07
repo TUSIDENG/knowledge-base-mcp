@@ -10,7 +10,7 @@ from starlette.requests import Request
 from starlette.responses import HTMLResponse, JSONResponse, Response
 
 from . import tools
-from .automation import AutomationService
+from .services.automation import AutomationService
 from .config import load_registry
 
 INSTRUCTIONS = (

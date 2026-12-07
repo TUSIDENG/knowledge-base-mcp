@@ -7,12 +7,12 @@ import re
 
 import httpx
 
-from .common import as_str_list
-from .config import KnowledgeBase, RegistryContext
-from .core.bm25 import bm25_search
-from .core.embedder import Embedder, build_embedder
-from .storage.state import StateStore
-from .storage.vector import VectorStore
+from ..common import as_str_list
+from ..config import KnowledgeBase, RegistryContext
+from ..core.bm25 import bm25_search
+from ..core.embedder import Embedder, build_embedder
+from ..storage.state import StateStore
+from ..storage.vector import VectorStore
 
 _ALLOWED = re.compile(r"^[\w\u4e00-\u9fff][\w\u4e00-\u9fff./\-]*$")
 _CACHE: dict[str, Embedder] = {}

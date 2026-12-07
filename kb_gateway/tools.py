@@ -7,7 +7,6 @@ import stat
 import sys
 from pathlib import Path, PurePosixPath
 
-from .automation import enqueue_reindex
 from .config import (
     KnowledgeBase,
     Registry,
@@ -18,8 +17,9 @@ from .config import (
     save_raw,
 )
 from .core.parser import parse_markdown
-from .indexer import read_source
-from .search import search as vector_search
+from .services.automation import enqueue_reindex
+from .services.indexing import read_source
+from .services.search import search as vector_search
 from .storage.jobs import AutomationStore
 from .storage.state import StateStore
 

@@ -14,11 +14,11 @@ import yaml
 from starlette.testclient import TestClient
 
 from kb_gateway import cli, tools
-from kb_gateway.automation import AutomationService
 from kb_gateway.config import load_registry
-from kb_gateway.indexer import IndexReport
-from kb_gateway.search import search
 from kb_gateway.server import mcp
+from kb_gateway.services.automation import AutomationService
+from kb_gateway.services.indexing import IndexReport
+from kb_gateway.services.search import search
 from kb_gateway.storage.jobs import AutomationStore
 
 
@@ -184,7 +184,7 @@ def test_background_service_success_and_failure_state(context_factory, monkeypat
             raise RuntimeError("embedding unavailable")
         return IndexReport(kb_id=kb.kb_id, indexed_ref="worktree")
 
-    monkeypatch.setattr("kb_gateway.automation.index_kb", fake_index)
+    monkeypatch.setattr("kb_gateway.services.automation.index_kb", fake_index)
     store = AutomationStore(ctx.registry.storage.sqlite_path)
     service = AutomationService(watch=False, scan_interval=0.01, retry_base=0.01, max_attempts=2)
     service.start()

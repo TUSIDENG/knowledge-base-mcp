@@ -5,7 +5,7 @@ import pytest
 
 from kb_gateway import cli, tools
 from kb_gateway.config import load_registry
-from kb_gateway.indexer import index_kb
+from kb_gateway.services.indexing import index_kb
 
 DOC = """---
 title: 订单同步契约

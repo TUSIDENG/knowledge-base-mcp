@@ -9,7 +9,7 @@ import sys
 from pathlib import Path
 
 from .config import load_registry, registry_file
-from .indexer import index_kb
+from .services.indexing import index_kb
 from .storage.jobs import AutomationStore
 from .tools import install_kb_hooks, kb_list, kb_register
 
