@@ -10,7 +10,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Iterator
 
-from .common import now_iso
+from ..common import now_iso
 
 JOB_STATUSES = ("queued", "running", "retry_wait", "succeeded", "failed")
 ACTIVE_STATUSES = ("queued", "running", "retry_wait")

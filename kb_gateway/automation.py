@@ -11,10 +11,12 @@ import uuid
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-from .automation_store import AutomationStore
 from .common import TEXT_SUFFIXES, matches_glob, run_git
+from .config import KnowledgeBase, RegistryContext, load_registry
 from .indexer import index_kb
-from .registry import KnowledgeBase, RegistryContext, load_registry
+from .storage.jobs import AutomationStore
+from .indexer import index_kb
+from .config import KnowledgeBase, RegistryContext, load_registry
 
 _LOGGER = logging.getLogger(__name__)
 

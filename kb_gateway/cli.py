@@ -8,9 +8,9 @@ import os
 import sys
 from pathlib import Path
 
-from .automation_store import AutomationStore
+from .config import load_registry, registry_file
 from .indexer import index_kb
-from .registry import load_registry, registry_file
+from .storage.jobs import AutomationStore
 from .tools import install_kb_hooks, kb_list, kb_register
 
 INIT_TEMPLATE = """version: 1

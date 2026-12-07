@@ -15,11 +15,11 @@ from starlette.testclient import TestClient
 
 from kb_gateway import cli, tools
 from kb_gateway.automation import AutomationService
-from kb_gateway.automation_store import AutomationStore
+from kb_gateway.config import load_registry
 from kb_gateway.indexer import IndexReport
-from kb_gateway.registry import load_registry
 from kb_gateway.search import search
 from kb_gateway.server import mcp
+from kb_gateway.storage.jobs import AutomationStore
 
 
 def _git(repo: Path, *args: str) -> str:
@@ -147,7 +147,7 @@ def test_queue_dedupes_and_updates_unstarted_job(tmp_path: Path) -> None:
 def test_retry_backoff_and_expired_lease_recovery(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """失败按指数退避进入死信，手工重试和服务重启租约回收均可恢复执行。"""
     clock = [1000.0]
-    monkeypatch.setattr("kb_gateway.automation_store.time.time", lambda: clock[0])
+    monkeypatch.setattr("kb_gateway.storage.jobs.time.time", lambda: clock[0])
     store = AutomationStore(tmp_path / "meta.db")
     job = store.enqueue("demo", "main", observed_rev="rev", max_attempts=2)
     running = store.claim_next("worker-a", lease_seconds=5)

@@ -8,10 +8,7 @@ import sys
 from pathlib import Path, PurePosixPath
 
 from .automation import enqueue_reindex
-from .automation_store import AutomationStore
-from .indexer import read_source
-from .parser import parse_markdown
-from .registry import (
+from .config import (
     KnowledgeBase,
     Registry,
     RegistryContext,
@@ -20,8 +17,11 @@ from .registry import (
     registry_file,
     save_raw,
 )
+from .core.parser import parse_markdown
+from .indexer import read_source
 from .search import search as vector_search
-from .store import StateStore
+from .storage.jobs import AutomationStore
+from .storage.state import StateStore
 
 _TEMPLATES = {
     "front_matter": """---

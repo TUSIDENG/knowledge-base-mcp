@@ -1,5 +1,5 @@
-from kb_gateway.chunker import chunk_markdown
-from kb_gateway.parser import parse_markdown
+from kb_gateway.core.chunker import chunk_markdown
+from kb_gateway.core.parser import parse_markdown
 
 
 def test_front_matter_is_separated() -> None:

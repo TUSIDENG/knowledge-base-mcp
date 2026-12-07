@@ -1,91 +1,36 @@
-"""LanceDB 向量存储与 SQLite 索引状态。"""
+"""SQLite 索引状态与全文分块存储。"""
 
 from __future__ import annotations
 
 import sqlite3
-import warnings
 from pathlib import Path
 
-import lancedb
-import pyarrow as pa
+from ..common import now_iso
 
-from .common import now_iso
-
-_FIELDS: list[tuple[str, pa.DataType]] = [
-    ("kb_id", pa.string()),
-    ("doc_id", pa.string()),
-    ("path", pa.string()),
-    ("rel_path", pa.string()),
-    ("abs_path", pa.string()),
-    ("partition", pa.string()),
-    ("chunk_index", pa.int32()),
-    ("kind", pa.string()),
-    ("heading_path", pa.string()),
-    ("content", pa.string()),
-    ("enriched", pa.string()),
-    ("doc_type", pa.string()),
-    ("status", pa.string()),
-    ("domain", pa.string()),
-    ("systems", pa.string()),
-    ("version", pa.string()),
-    ("authority", pa.string()),
-    ("authoritative", pa.bool_()),
-    ("effective_from", pa.string()),
-    ("git_ref", pa.string()),
-    ("content_hash", pa.string()),
-]
-
-_CHUNK_COLUMNS = tuple(name for name, _ in _FIELDS)
-
-
-def _schema(dim: int) -> pa.Schema:
-    return pa.schema([*_FIELDS, ("vector", pa.list_(pa.float32(), dim))])
-
-
-class VectorStore:
-    def __init__(self, path: str, kb_id: str, dim: int):
-        Path(path).mkdir(parents=True, exist_ok=True)
-        self._db = lancedb.connect(path)
-        self._name = f"kb_{kb_id.replace('-', '_')}"
-        self.dim = dim
-        self._table = self._open_or_create(dim, overwrite=False)
-
-    def _names(self) -> list[str]:
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore", DeprecationWarning)
-            return list(self._db.table_names())
-
-    def _open_or_create(self, dim: int, overwrite: bool):
-        if overwrite or self._name not in self._names():
-            if not overwrite and self._name in self._names():
-                return self._db.open_table(self._name)
-            return self._db.create_table(self._name, schema=_schema(dim), mode="overwrite")
-        return self._db.open_table(self._name)
-
-    def reset(self) -> None:
-        self._table = self._open_or_create(self.dim, overwrite=True)
-
-    def upsert_doc(self, rows: list[dict]) -> None:
-        if not rows:
-            return
-        doc_id = rows[0]["doc_id"]
-        self._table.delete(f"doc_id = '{doc_id}'")
-        self._table.add(rows)
-
-    def delete_docs(self, doc_ids: list[str]) -> None:
-        if not doc_ids:
-            return
-        joined = "', '".join(doc_id.replace("'", "") for doc_id in doc_ids)
-        self._table.delete(f"doc_id IN ('{joined}')")
-
-    def count(self) -> int:
-        return self._table.count_rows()
-
-    def search(self, vector: list[float], where: str | None, limit: int) -> list[dict]:
-        query = self._table.search(vector).metric("cosine")
-        if where:
-            query = query.where(where, prefilter=True)
-        return query.limit(limit).to_list()
+# 与 vector.py 中 LanceDB schema 的字段保持一致，新增列时需两边同步。
+_CHUNK_COLUMNS = (
+    "kb_id",
+    "doc_id",
+    "path",
+    "rel_path",
+    "abs_path",
+    "partition",
+    "chunk_index",
+    "kind",
+    "heading_path",
+    "content",
+    "enriched",
+    "doc_type",
+    "status",
+    "domain",
+    "systems",
+    "version",
+    "authority",
+    "authoritative",
+    "effective_from",
+    "git_ref",
+    "content_hash",
+)
 
 
 class StateStore:
@@ -228,7 +173,9 @@ class StateStore:
             if row:
                 doc_ids.append(row["doc_id"])
         self.delete_chunks(kb_id, doc_ids)
-        self._conn.executemany("DELETE FROM docs WHERE kb_id = ? AND path = ?", [(kb_id, path) for path in paths])
+        self._conn.executemany(
+            "DELETE FROM docs WHERE kb_id = ? AND path = ?", [(kb_id, path) for path in paths]
+        )
 
     def doc_chunks_ready(self, kb_id: str, doc_id: str, expected_count: int) -> bool:
         """检查持久化分块数量是否与文档元数据一致，以识别需回填的旧数据库。"""

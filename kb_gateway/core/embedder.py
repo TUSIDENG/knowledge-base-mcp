@@ -11,7 +11,7 @@ from typing import Protocol
 
 import httpx
 
-from .registry import EmbeddingProfile
+from ..config import EmbeddingProfile
 
 _WORD_RE = re.compile(r"[A-Za-z0-9_./\-]+")
 _CJK_RE = re.compile(r"[\u4e00-\u9fff]+")

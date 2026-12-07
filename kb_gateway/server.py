@@ -11,7 +11,7 @@ from starlette.responses import HTMLResponse, JSONResponse, Response
 
 from . import tools
 from .automation import AutomationService
-from .registry import load_registry
+from .config import load_registry
 
 INSTRUCTIONS = (
     "本服务提供共享知识库的检索能力。step1 先调用 kb_list 确认 kb_id 与可检索分区；"

@@ -6,12 +6,13 @@ import hashlib
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 
-from .chunker import Chunk, chunk_markdown, chunk_plain
 from .common import TEXT_SUFFIXES, as_str_list, matches_glob, run_git
-from .embedder import build_embedder
-from .parser import first_heading, parse_markdown
-from .registry import EmbeddingProfile, KnowledgeBase, RegistryContext
-from .store import StateStore, VectorStore
+from .config import EmbeddingProfile, KnowledgeBase, RegistryContext
+from .core.chunker import Chunk, chunk_markdown, chunk_plain
+from .core.embedder import build_embedder
+from .core.parser import first_heading, parse_markdown
+from .storage.state import StateStore
+from .storage.vector import VectorStore
 
 
 @dataclass

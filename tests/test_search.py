@@ -6,11 +6,12 @@ import yaml
 
 import kb_gateway.indexer as indexer
 import kb_gateway.search as search_module
-from kb_gateway.embedder import HashEmbedder
+from kb_gateway.core.embedder import HashEmbedder
 from kb_gateway.indexer import index_kb
-from kb_gateway.registry import load_registry
+from kb_gateway.config import load_registry
 from kb_gateway.search import search
-from kb_gateway.store import StateStore, VectorStore
+from kb_gateway.storage.state import StateStore
+from kb_gateway.storage.vector import VectorStore
 
 ORDER_DOC = """---
 title: 订单同步契约
