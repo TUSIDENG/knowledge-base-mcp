@@ -179,6 +179,8 @@ knowledge_bases:
 
 ## 打包与分发（跨平台）
 
+完整的安装、配置、升级与发布步骤见 [kb-gateway 安装使用与打包发布指南](knowledge/guides/kb-gateway-安装使用与打包发布指南.md)。
+
 提供两种形态，代码与依赖完全一致：
 
 | 形态 | 命令 | 产物 |
@@ -222,6 +224,7 @@ knowledge_bases:
 | [knowledge/spec/02-Branch与Worktree与内嵌知识库.md](knowledge/spec/02-Branch与Worktree与内嵌知识库.md) | branch 与 worktree、Git 对象索引、ref 授权、watcher/hook/轮询对账、未提交变更处理、异步 hook、五种典型场景与反模式 |
 | [knowledge/decisions/adr-003-向量模型与向量数据库选型.md](knowledge/decisions/adr-003-向量模型与向量数据库选型.md) | 向量与向量库原理、文本/图片模型候选对比、LanceDB 选型依据与代价、容量估算与演进路线 |
 | [knowledge/guides/agent-mcp-配置.md](knowledge/guides/agent-mcp-配置.md) | kb-gateway HTTP MCP 常驻，Cursor / Trae / Codex / OpenCode / Claude Code 接入配置与排错 |
+| [knowledge/guides/kb-gateway-安装使用与打包发布指南.md](knowledge/guides/kb-gateway-安装使用与打包发布指南.md) | kb-gateway 安装形态、首次配置、升级卸载、跨平台构建、GitHub Release 与 PyPI 发布边界 |
 | [knowledge/guides/t3code-使用指南.md](knowledge/guides/t3code-使用指南.md) | T3 Code 定位/原理、记忆归属、安装、接入本项目知识库 MCP、调度工作流、peer link、边界与排错 |
 
 ---
