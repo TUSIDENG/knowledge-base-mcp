@@ -1,4 +1,4 @@
-"""MCP 工具实现包：按功能拆分为 guides / hooks / register / status / search / read / reindex。
+"""MCP 工具实现包：按功能拆分为 guides / hooks / register / status / search / read / reindex / write。
 
 对外统一从本包导入，保持 ``from kb_gateway import tool`` 的调用方式。
 """
@@ -10,6 +10,7 @@ from .register import kb_register
 from .reindex import kb_reindex
 from .search import kb_search
 from .status import kb_list, kb_stat
+from .write import kb_write_candidate
 
 __all__ = [
     "HOOK_FILES",
@@ -23,5 +24,6 @@ __all__ = [
     "kb_reindex",
     "kb_search",
     "kb_stat",
+    "kb_write_candidate",
     "render_hook_script",
 ]

@@ -20,6 +20,7 @@ def test_mcp_tools_registered() -> None:
         "kb_read",
         "kb_stat",
         "kb_reindex",
+        "kb_write_candidate",
     } <= by_name.keys()
     assert all(tool.description for tool in tools)
     assert by_name["kb_search"].input_schema["properties"]["mode"]["default"] == "hybrid"
@@ -58,7 +59,7 @@ def test_call_kb_list_tool(monkeypatch, tmp_path) -> None:
 
 
 def test_web_page_uses_templates_and_static(monkeypatch, tmp_path) -> None:
-    """首页由 Jinja2 模板渲染，CSS/JS 走静态路由，目录穿越与缺失资源返回 404。"""
+    """管理页面由 Jinja2 渲染，HTMX/diff2html 走静态路由，目录穿越与缺失资源返回 404。"""
     registry = tmp_path / "kb_registry.yaml"
     registry.write_text("version: 1\nknowledge_bases: []\n", encoding="utf-8")
     monkeypatch.setenv("KB_CONFIG", str(registry))
@@ -68,14 +69,22 @@ def test_web_page_uses_templates_and_static(monkeypatch, tmp_path) -> None:
         page = client.get("/")
         assert page.status_code == 200
         assert 'href="/static/index.css"' in page.text
-        assert 'src="/static/index.js"' in page.text
-        assert "const kbs = [];" in page.text
-        assert "__KBS__" not in page.text
+        assert 'src="/static/vendor/htmx.min.js"' in page.text
+        assert 'src="/static/vendor/diff2html.min.js"' in page.text
+        assert 'src="/static/app.js"' in page.text
+        assert 'hx-get="/partials/status"' in page.text
 
         assert client.get("/static/index.css").status_code == 200
-        js = client.get("/static/index.js")
-        assert js.status_code == 200 and "setInterval(refresh, 3000)" in js.text
+        js = client.get("/static/app.js")
+        assert js.status_code == 200 and "Diff2Html" in js.text
+        assert client.get("/static/vendor/htmx.min.js").status_code == 200
+        assert client.get("/static/vendor/diff2html.min.js").status_code == 200
         assert client.get("/static/../templates/index.html").status_code == 404
         assert client.get("/static/missing.js").status_code == 404
+
+        assert client.get("/kbs").status_code == 200
+        assert client.get("/proposals").status_code == 200
+        fragment = client.get("/partials/status")
+        assert fragment.status_code == 200 and "<table>" in fragment.text
     finally:
         client.close()

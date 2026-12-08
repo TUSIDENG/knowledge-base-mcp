@@ -1,0 +1,24 @@
+<table>
+  <thead>
+    <tr><th>job_id</th><th>KB / ref</th><th>状态</th><th>尝试</th><th>来源</th><th>错误</th><th>操作</th></tr>
+  </thead>
+  <tbody>
+    {% for job in jobs %}
+    <tr>
+      <td class="rev">{{ job.job_id }}</td>
+      <td>{{ job.kb_id }} / {{ job.ref }}</td>
+      <td><span class="badge {{ job.status }}">{{ job.status }}</span></td>
+      <td>{{ job.attempt }} / {{ job.max_attempts }}</td>
+      <td>{{ job.source }}</td>
+      <td>{{ job.error or '' }}</td>
+      <td>
+        {% if job.status in ('failed', 'retry_wait') %}
+        <button hx-post="/partials/jobs/retry/{{ job.job_id }}" hx-target="#jobs" hx-swap="innerHTML">重试</button>
+        {% endif %}
+      </td>
+    </tr>
+    {% else %}
+    <tr><td colspan="7" class="empty">暂无索引任务。</td></tr>
+    {% endfor %}
+  </tbody>
+</table>

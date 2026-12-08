@@ -1,0 +1,70 @@
+{% if error %}<div class="error">{{ error }}</div>{% endif %}
+{% if message %}<div class="ok">{{ message }}</div>{% endif %}
+
+<h1>提案 {{ proposal.proposal_id[:8] }}</h1>
+<table class="kv">
+  <tbody>
+    <tr><th>状态</th><td><span class="badge {{ proposal.status }}">{{ proposal.status }}</span></td></tr>
+    <tr><th>知识库</th><td>{{ proposal.kb_id }}</td></tr>
+    <tr><th>目标路径</th><td class="rev">{{ proposal.target_path }}</td></tr>
+    <tr>
+      <th>提交者</th>
+      <td>{{ proposal.agent_id }}{% if proposal.task_id %} / 任务 {{ proposal.task_id }}{% endif %}</td>
+    </tr>
+    <tr><th>理由</th><td>{{ proposal.reason }}</td></tr>
+    <tr><th>base_version</th><td class="rev">{{ proposal.base_version or '（新文件）' }}</td></tr>
+    <tr><th>content_hash</th><td class="rev">{{ proposal.content_hash }}</td></tr>
+    <tr><th>创建时间</th><td>{{ proposal.created_at }}</td></tr>
+    {% if proposal.reviewed_at %}
+    <tr>
+      <th>审核</th>
+      <td>{{ proposal.reviewed_by }} / {{ proposal.reviewed_at }}
+        {% if proposal.review_note %}：{{ proposal.review_note }}{% endif %}
+      </td>
+    </tr>
+    {% endif %}
+  </tbody>
+</table>
+
+<h2>变更 diff</h2>
+{% if proposal.diff %}
+<pre id="diff-source" hidden>{{ proposal.diff }}</pre>
+<div id="diff" class="diff"></div>
+{% else %}
+<p class="hint">没有可展示的 diff。</p>
+{% endif %}
+
+{% if can_review %}
+<h2>审核操作</h2>
+<form class="review">
+  <label>审核说明 <input name="note" placeholder="可选"></label>
+  <button type="button" hx-post="/partials/proposal/{{ proposal.proposal_id }}/approve"
+          hx-include="closest form" hx-target="#proposal-detail" hx-swap="innerHTML">批准并写入</button>
+  <button type="button" hx-post="/partials/proposal/{{ proposal.proposal_id }}/reject"
+          hx-include="closest form" hx-target="#proposal-detail" hx-swap="innerHTML">拒绝</button>
+</form>
+{% elif proposal.status == 'stale' %}
+<p class="hint">提案已过期（stale），禁止批准；只能拒绝或要求 Agent 基于最新内容重新生成。</p>
+<form class="review">
+  <label>审核说明 <input name="note" placeholder="可选"></label>
+  <button type="button" hx-post="/partials/proposal/{{ proposal.proposal_id }}/reject"
+          hx-include="closest form" hx-target="#proposal-detail" hx-swap="innerHTML">拒绝</button>
+</form>
+{% endif %}
+
+<h2>审计记录</h2>
+<table>
+  <thead><tr><th>时间</th><th>操作者</th><th>动作</th><th>详情</th></tr></thead>
+  <tbody>
+    {% for item in audit %}
+    <tr>
+      <td>{{ item.created_at }}</td>
+      <td>{{ item.actor }}</td>
+      <td>{{ item.action }}</td>
+      <td class="rev">{{ item.detail | tojson }}</td>
+    </tr>
+    {% else %}
+    <tr><td colspan="4" class="empty">暂无审计记录。</td></tr>
+    {% endfor %}
+  </tbody>
+</table>

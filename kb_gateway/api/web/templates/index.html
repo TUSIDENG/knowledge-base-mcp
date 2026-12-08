@@ -1,22 +1,13 @@
-<!doctype html>
-<html lang="zh-CN">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>知识库索引状态</title>
-  <link rel="stylesheet" href="/static/index.css">
-</head>
-<body>
-  <h1>知识库索引状态</h1>
-  <p>后台异步索引，每 3 秒刷新。Git 未提交修改只显示 waiting_commit。</p>
-  <div id="error"></div>
-  <h2>知识库</h2>
-  <table><thead><tr><th>KB</th><th>状态</th><th>observed_rev</th><th>indexed_rev</th>
-    <th>dirty / 路径</th><th>活动任务</th><th>最后错误</th><th>操作</th></tr></thead><tbody id="kbs"></tbody></table>
-  <h2>最近任务</h2>
-  <table><thead><tr><th>job_id</th><th>KB / ref</th><th>状态</th><th>尝试</th><th>来源</th><th>错误</th><th>操作</th></tr></thead>
-    <tbody id="jobs"></tbody></table>
-  <script>const kbs = {{ kbs | tojson }};</script>
-  <script src="/static/index.js"></script>
-</body>
-</html>
+{% extends "base.html" %}
+{% block title %}索引状态 · 知识库网关{% endblock %}
+{% block content %}
+<h1>索引状态</h1>
+<p class="hint">后台异步索引，每 3 秒刷新；Git 未提交修改只显示 waiting_commit。</p>
+<div id="status" hx-get="/partials/status" hx-trigger="load, every 3s" hx-swap="innerHTML">
+  <p class="hint">加载中…</p>
+</div>
+<h2>最近任务</h2>
+<div id="jobs" hx-get="/partials/jobs" hx-trigger="load, every 5s" hx-swap="innerHTML">
+  <p class="hint">加载中…</p>
+</div>
+{% endblock %}

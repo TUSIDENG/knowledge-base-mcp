@@ -1,0 +1,23 @@
+<table>
+  <thead>
+    <tr>
+      <th>提案</th><th>KB</th><th>目标路径</th><th>状态</th>
+      <th>提交者</th><th>理由</th><th>创建时间</th>
+    </tr>
+  </thead>
+  <tbody>
+    {% for proposal in proposals %}
+    <tr>
+      <td><a href="/proposals/{{ proposal.proposal_id }}">{{ proposal.proposal_id[:8] }}</a></td>
+      <td>{{ proposal.kb_id }}</td>
+      <td class="rev">{{ proposal.target_path }}</td>
+      <td><span class="badge {{ proposal.status }}">{{ proposal.status }}</span></td>
+      <td>{{ proposal.agent_id }}</td>
+      <td>{{ proposal.reason }}</td>
+      <td>{{ proposal.created_at }}</td>
+    </tr>
+    {% else %}
+    <tr><td colspan="7" class="empty">暂无提案。Agent 调用 kb_write_candidate 后会出现在这里。</td></tr>
+    {% endfor %}
+  </tbody>
+</table>

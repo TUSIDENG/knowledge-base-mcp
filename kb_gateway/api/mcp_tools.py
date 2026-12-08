@@ -15,6 +15,8 @@ INSTRUCTIONS = (
     "step2 用 kb_search 带 kb_id + prefixes 做窄范围检索；step3 用 kb_read 按 path 或 doc_id 取原文。"
     "结果中的 git_ref 是溯源依据，回答时请引用 path 与 heading。"
     "首次接入或新增知识目录时，调用 kb_register 写回注册表，再用 kb_reindex 触发索引。"
+    "需要沉淀结论时调用 kb_write_candidate 提交提案，target_path 只能落在允许写入的目录，"
+    "契约类目录会直接拒绝；提案需在 Web 审核，不能绕过。"
     "需要提交后自动触发索引时，同机可直接 kb_register(install_hooks=true) 安装 post-commit/post-merge；"
     "远程客户端改用 kb_hooks_template 获取脚本内容与目标路径，"
     "再由 Agent 以 LF 换行写入本地仓库的 .git/hooks。"
@@ -147,3 +149,15 @@ def kb_reindex(kb_id: str, ref: str | None = None, full: bool = False) -> dict[s
         except (KeyError, ValueError, FileNotFoundError, RuntimeError) as exc:
             return {"error": str(exc).strip("'\"")}
     return _run(lambda ctx: tool.kb_reindex(ctx, kb_id, ref, full))
+
+
+@mcp.tool()
+def kb_write_candidate(
+    kb_id: str,
+    target_path: str,
+    content: str,
+    reason: str,
+    task_id: str | None = None,
+) -> dict[str, Any]:
+    """提交知识写回提案；只入提案队列并返回 proposal_id，不直接修改知识库正文。"""
+    return _run(lambda ctx: tool.kb_write_candidate(ctx, kb_id, target_path, content, reason, task_id))

@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+{% block title %}知识库配置 · 知识库网关{% endblock %}
+{% block content %}
+<div class="toolbar">
+  <div>
+    <h1>知识库配置</h1>
+    <p class="hint">新增或编辑知识库；保存前会校验 kb_id、真实路径与注册表整体合法性。</p>
+  </div>
+  <button type="button" class="primary" data-kb-dialog-open
+          hx-get="/partials/kb-form" hx-target="#kb-dialog-body" hx-swap="innerHTML">新增知识库</button>
+</div>
+
+<div id="kb-table" hx-get="/partials/kbs" hx-trigger="load, refresh from:body" hx-swap="innerHTML">
+  <p class="hint">加载中…</p>
+</div>
+
+<dialog id="kb-dialog">
+  <div class="dialog-head">
+    <strong>知识库配置</strong>
+    <button type="button" class="link" data-kb-dialog-close>关闭</button>
+  </div>
+  <div id="kb-dialog-body">
+    <p class="hint">加载中…</p>
+  </div>
+</dialog>
+{% endblock %}

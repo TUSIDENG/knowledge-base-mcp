@@ -1,0 +1,28 @@
+<table>
+  <thead>
+    <tr>
+      <th>kb_id</th><th>名称</th><th>repo</th><th>source</th><th>索引模式</th>
+      <th>向量</th><th>默认写</th><th>状态</th><th>操作</th>
+    </tr>
+  </thead>
+  <tbody>
+    {% for kb in kbs %}
+    <tr>
+      <td>{{ kb.kb_id }}</td>
+      <td>{{ kb.display_name }}</td>
+      <td class="rev">{{ kb.repo }}</td>
+      <td>{{ kb.source_type }}</td>
+      <td>{{ kb.index_mode }}</td>
+      <td>{{ '开' if kb.vector_enabled else '关' }}</td>
+      <td>{{ kb.default_write }}</td>
+      <td><span class="badge {{ kb.status }}">{{ kb.status }}</span></td>
+      <td>
+        <button type="button" data-kb-dialog-open hx-get="/partials/kb-form/{{ kb.kb_id }}"
+                hx-target="#kb-dialog-body" hx-swap="innerHTML">编辑</button>
+      </td>
+    </tr>
+    {% else %}
+    <tr><td colspan="9" class="empty">还没有知识库，使用下方表单新增。</td></tr>
+    {% endfor %}
+  </tbody>
+</table>

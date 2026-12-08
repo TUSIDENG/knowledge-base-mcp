@@ -1,0 +1,70 @@
+{% set include_value = values['include'] %}
+{% set exclude_value = values['exclude'] %}
+<form class="kb-form" hx-post="/partials/kbs" hx-target="#kb-dialog-body" hx-swap="innerHTML">
+  {% if error %}<div class="error">保存失败：{{ error }}</div>{% endif %}
+  {% if saved %}<div class="ok">已保存，知识库列表已刷新。</div>{% endif %}
+  <input type="hidden" name="mode" value="{{ mode }}">
+
+  <div class="grid">
+    <label>kb_id
+      <input name="kb_id" value="{{ values['kb_id'] }}" {% if mode == 'edit' %}readonly{% endif %} required>
+    </label>
+    <label>显示名称
+      <input name="display_name" value="{{ values['display_name'] or '' }}">
+    </label>
+    <label class="wide">仓库路径
+      <input name="repo" value="{{ values['repo'] }}" placeholder="D:/code/project"
+             {% if mode == 'create' %}required{% endif %}>
+    </label>
+    <label>知识目录
+      <input name="knowledge_root" value="{{ values['knowledge_root'] }}">
+    </label>
+    <label>source_type
+      <select name="source_type">
+        <option value="external" {% if values['source_type'] == 'external' %}selected{% endif %}>external</option>
+        <option value="embedded" {% if values['source_type'] == 'embedded' %}selected{% endif %}>embedded</option>
+      </select>
+    </label>
+    <label>索引模式
+      <select name="index_mode">
+        <option value="" {% if not values['index_mode'] %}selected{% endif %}>按 source_type 推导</option>
+        <option value="git-object" {% if values['index_mode'] == 'git-object' %}selected{% endif %}>git-object</option>
+        <option value="filesystem" {% if values['index_mode'] == 'filesystem' %}selected{% endif %}>filesystem</option>
+      </select>
+    </label>
+    <label>索引 ref
+      <input name="index_ref" value="{{ values['index_ref'] }}">
+    </label>
+    <label>默认权威
+      <select name="default_authority">
+        {% for item in ['contract', 'frozen', 'note', 'draft'] %}
+        <option value="{{ item }}" {% if values['default_authority'] == item %}selected{% endif %}>{{ item }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <label>默认写入
+      <select name="default_write">
+        {% for item in ['no', 'proposal_only', 'allow'] %}
+        <option value="{{ item }}" {% if values['default_write'] == item %}selected{% endif %}>{{ item }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <label class="check">
+      <input type="checkbox" name="vector_enabled" {% if values['vector_enabled'] %}checked{% endif %}> 启用向量
+    </label>
+    <label class="check">
+      <input type="checkbox" name="allow_working_ref" {% if values['allow_working_ref'] %}checked{% endif %}> 允许索引工作区
+    </label>
+    <label class="wide">include（每行一个 glob）
+      <textarea name="include" rows="3">{% if include_value is string %}{{ include_value }}{% else %}{{ include_value | join('\n') }}{% endif %}</textarea>
+    </label>
+    <label class="wide">exclude（每行一个 glob）
+      <textarea name="exclude" rows="3">{% if exclude_value is string %}{{ exclude_value }}{% else %}{{ exclude_value | join('\n') }}{% endif %}</textarea>
+    </label>
+  </div>
+
+  <div class="actions">
+    <button type="submit">保存</button>
+    <button type="button" hx-get="/partials/kb-form" hx-target="#kb-dialog-body" hx-swap="innerHTML">清空</button>
+  </div>
+</form>

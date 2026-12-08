@@ -1,0 +1,29 @@
+<table>
+  <thead>
+    <tr>
+      <th>KB</th><th>状态</th><th>observed_rev</th><th>indexed_rev</th>
+      <th>dirty / 路径</th><th>活动任务</th><th>最后错误</th><th>操作</th>
+    </tr>
+  </thead>
+  <tbody>
+    {% for kb in kbs %}
+    <tr>
+      <td>{{ kb.kb_id }}</td>
+      <td><span class="badge {{ kb.status }}">{{ kb.status }}</span></td>
+      <td class="rev">{{ kb.observed_rev or '' }}</td>
+      <td class="rev">{{ kb.indexed_rev or '' }}</td>
+      <td>
+        {{ '是' if kb.dirty else '否' }}
+        {% if kb.dirty_paths %}<br><small>{{ kb.dirty_paths | join(', ') }}</small>{% endif %}
+      </td>
+      <td>{{ kb.active_jobs }}</td>
+      <td>{{ kb.last_error or '' }}</td>
+      <td>
+        <button hx-post="/partials/kbs/reindex/{{ kb.kb_id }}" hx-target="#status" hx-swap="innerHTML">增量重建</button>
+      </td>
+    </tr>
+    {% else %}
+    <tr><td colspan="8" class="empty">暂无知识库，去 <a href="/kbs">知识库配置</a> 新增。</td></tr>
+    {% endfor %}
+  </tbody>
+</table>

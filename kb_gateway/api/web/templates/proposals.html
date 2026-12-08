@@ -1,0 +1,21 @@
+{% extends "base.html" %}
+{% block title %}提案审查 · 知识库网关{% endblock %}
+{% block content %}
+<h1>提案审查</h1>
+<p class="hint">Worker 只能提交提案；批准前会再次校验 base_version，过期提案禁止批准。</p>
+
+<div class="tabs">
+  <button hx-get="/partials/proposals" hx-target="#proposals" hx-swap="innerHTML">全部</button>
+  <button hx-get="/partials/proposals?status=pending" hx-target="#proposals" hx-swap="innerHTML">待审</button>
+  <button hx-get="/partials/proposals?status=approved" hx-target="#proposals" hx-swap="innerHTML">已批准</button>
+  <button hx-get="/partials/proposals?status=rejected" hx-target="#proposals" hx-swap="innerHTML">已拒绝</button>
+  <button hx-get="/partials/proposals?status=stale" hx-target="#proposals" hx-swap="innerHTML">过期</button>
+  <button hx-get="/partials/proposals{% if status %}?status={{ status }}{% endif %}"
+          hx-target="#proposals" hx-swap="innerHTML">刷新</button>
+</div>
+
+<div id="proposals" hx-get="/partials/proposals{% if status %}?status={{ status }}{% endif %}"
+     hx-trigger="load" hx-swap="innerHTML">
+  <p class="hint">加载中…</p>
+</div>
+{% endblock %}

@@ -1,0 +1,8 @@
+{% extends "base.html" %}
+{% block title %}提案详情 · 知识库网关{% endblock %}
+{% block content %}
+<p><a href="/proposals">← 返回提案列表</a></p>
+<div id="proposal-detail" hx-get="/partials/proposal/{{ proposal_id }}" hx-trigger="load" hx-swap="innerHTML">
+  <p class="hint">加载中…</p>
+</div>
+{% endblock %}

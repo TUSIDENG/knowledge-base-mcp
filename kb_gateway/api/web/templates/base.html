@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}知识库网关{% endblock %}</title>
+  <link rel="stylesheet" href="/static/index.css">
+  <link rel="stylesheet" href="/static/vendor/diff2html.min.css">
+  <script src="/static/vendor/htmx.min.js" defer></script>
+  <script src="/static/vendor/diff2html.min.js" defer></script>
+  <script src="/static/app.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <strong class="brand">知识库网关</strong>
+    <nav>
+      <a href="/" class="{{ 'active' if active == 'status' else '' }}">索引状态</a>
+      <a href="/kbs" class="{{ 'active' if active == 'kbs' else '' }}">知识库配置</a>
+      <a href="/proposals" class="{{ 'active' if active == 'proposals' else '' }}">提案审查</a>
+    </nav>
+  </header>
+  <div id="error"></div>
+  <main>
+    {% block content %}{% endblock %}
+  </main>
+</body>
+</html>

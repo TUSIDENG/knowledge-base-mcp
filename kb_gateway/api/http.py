@@ -1,18 +1,20 @@
-"""索引自动化管理 API 与 Web 状态页路由；页面由 Jinja2 模板渲染。"""
+"""管理 API 与 Web 管理面路由；页面与 HTMX 片段由 Jinja2 渲染。"""
 
 from __future__ import annotations
 
+import html
 import json
 from pathlib import Path
 from typing import Any
 
 from starlette.requests import Request
-from starlette.responses import FileResponse, JSONResponse, Response
+from starlette.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from starlette.templating import Jinja2Templates
 
 from .. import tool
 from ..common import resource_root
 from ..config import load_registry
+from ..services import proposals as proposal_service
 from .mcp_tools import automation, mcp
 
 
@@ -22,6 +24,40 @@ def web_root() -> Path:
 
 
 templates = Jinja2Templates(directory=str(web_root() / "templates"))
+
+# Web 表单允许修改的注册表字段；hooks 与 gateway_url 仍只走 CLI/MCP。
+_KB_FIELDS = (
+    "repo",
+    "knowledge_root",
+    "source_type",
+    "index_mode",
+    "index_ref",
+    "serve_refs",
+    "display_name",
+    "vector_enabled",
+    "include",
+    "exclude",
+    "default_authority",
+    "default_write",
+    "allow_working_ref",
+    "prefix_rules",
+)
+
+_FORM_DEFAULTS: dict[str, Any] = {
+    "kb_id": "",
+    "display_name": "",
+    "repo": "",
+    "knowledge_root": "knowledge",
+    "source_type": "external",
+    "index_mode": "",
+    "index_ref": "main",
+    "vector_enabled": True,
+    "default_authority": "note",
+    "default_write": "proposal_only",
+    "allow_working_ref": False,
+    "include": ["**/*.md"],
+    "exclude": ["**/.obsidian/**", "**/.trash/**"],
+}
 
 
 def _api_error(exc: Exception) -> JSONResponse:
@@ -55,6 +91,86 @@ async def _json_object(request: Request) -> dict[str, Any]:
     if not isinstance(payload, dict):
         raise ValueError("请求体必须是 JSON 对象")
     return payload
+
+
+async def _form_object(request: Request) -> dict[str, str]:
+    """读取 urlencoded 表单并转为字符串字典。
+
+    Args:
+        request: HTMX 或普通表单提交请求。
+
+    Returns:
+        字段名到字符串值的映射。
+    """
+    form = await request.form()
+    return {key: str(value) for key, value in form.items()}
+
+
+def _kb_kwargs(payload: dict[str, Any]) -> dict[str, Any]:
+    """从 JSON 请求中提取 kb_register 支持的字段。
+
+    Args:
+        payload: 请求体。
+
+    Returns:
+        仅包含显式提供字段的关键字参数；列表字段同时接受字符串。
+    """
+    kwargs: dict[str, Any] = {}
+    for key in _KB_FIELDS:
+        if key not in payload:
+            continue
+        value = payload[key]
+        kwargs[key] = _payload_list(value) if key in {"include", "exclude", "serve_refs"} else value
+    return kwargs
+
+
+def _payload_list(value: Any) -> list[str]:
+    """把 API 传入的列表或文本归一化为字符串列表。
+
+    Args:
+        value: 列表、逗号分隔或换行分隔文本。
+
+    Returns:
+        去除空白后的字符串列表。
+    """
+    if isinstance(value, list):
+        return [str(item).strip() for item in value if str(item).strip()]
+    if isinstance(value, str):
+        return [line.strip() for line in value.replace(",", "\n").splitlines() if line.strip()]
+    return []
+
+
+def _fragment_error(exc: Exception) -> HTMLResponse:
+    """把片段请求异常渲染成可读 HTML，避免 HTMX 注入 JSON。
+
+    Args:
+        exc: 路由处理中的已知异常。
+
+    Returns:
+        错误提示片段。
+    """
+    message = html.escape(str(exc).strip("'\""))
+    return HTMLResponse(f'<div class="error">操作失败：{message}</div>', status_code=400)
+
+
+def _render(request: Request, name: str, context: dict[str, Any], **kwargs: Any) -> Response:
+    """统一渲染模板并允许附加响应头。
+
+    Args:
+        request: Starlette 请求。
+        name: 模板文件名。
+        context: 模板变量。
+        **kwargs: 传递给 TemplateResponse 的额外参数，例如 headers。
+
+    Returns:
+        渲染后的 HTML 响应。
+    """
+    return templates.TemplateResponse(request, name, context, **kwargs)
+
+
+# ---------------------------------------------------------------------------
+# 索引状态与任务
+# ---------------------------------------------------------------------------
 
 
 @mcp.custom_route("/api/kbs/{kb_id}/index-status", methods=["GET"])
@@ -111,14 +227,396 @@ async def api_reindex(request: Request) -> Response:
         return _api_error(exc)
 
 
-@mcp.custom_route("/", methods=["GET"])
-async def api_index_page(request: Request) -> Response:
-    """展示所有注册知识库和最近任务，操作均复用异步管理 API。"""
+# ---------------------------------------------------------------------------
+# 知识库配置 API
+# ---------------------------------------------------------------------------
+
+
+@mcp.custom_route("/api/kbs", methods=["GET"])
+async def api_kbs(request: Request) -> Response:
+    """列出知识库配置与实时索引状态。"""
     try:
-        listing = tool.kb_list(load_registry())
-        return templates.TemplateResponse(request, "index.html", {"kbs": listing["knowledge_bases"]})
+        return JSONResponse(tool.kb_list(load_registry()))
     except (KeyError, ValueError, FileNotFoundError, RuntimeError) as exc:
         return _api_error(exc)
+
+
+@mcp.custom_route("/api/kbs", methods=["POST"])
+async def api_kb_create(request: Request) -> Response:
+    """新增知识库并记录审计；kb_id 已存在时拒绝。"""
+    try:
+        payload = await _json_object(request)
+        kb_id = str(payload.get("kb_id") or "").strip()
+        if not kb_id:
+            raise ValueError("kb_id 不能为空")
+        ctx = load_registry()
+        if any(kb.kb_id == kb_id for kb in ctx.registry.knowledge_bases):
+            raise ValueError(f"kb_id 已存在：{kb_id}")
+        result = tool.kb_register(ctx, kb_id, **_kb_kwargs(payload))
+        proposal_service.record_kb_audit(
+            load_registry(), "web", "kb.created", kb_id, {"repo": result["knowledge_base"]["repo"]}
+        )
+        return JSONResponse(result, status_code=201)
+    except (KeyError, ValueError, FileNotFoundError, RuntimeError, json.JSONDecodeError) as exc:
+        return _api_error(exc)
+
+
+@mcp.custom_route("/api/kbs/{kb_id}", methods=["GET"])
+async def api_kb_get(request: Request) -> Response:
+    """返回单个知识库的配置与索引状态。"""
+    try:
+        ctx = load_registry()
+        kb_id = request.path_params["kb_id"]
+        kb = ctx.kb(kb_id)
+        return JSONResponse({"knowledge_base": kb.model_dump(mode="json"), "status": tool.kb_stat(ctx, kb_id)})
+    except (KeyError, ValueError, FileNotFoundError, RuntimeError) as exc:
+        return _api_error(exc)
+
+
+@mcp.custom_route("/api/kbs/{kb_id}", methods=["PATCH"])
+async def api_kb_update(request: Request) -> Response:
+    """部分更新已有知识库配置并记录审计。"""
+    try:
+        payload = await _json_object(request)
+        kb_id = request.path_params["kb_id"]
+        ctx = load_registry()
+        ctx.kb(kb_id)
+        result = tool.kb_register(ctx, kb_id, **_kb_kwargs(payload))
+        proposal_service.record_kb_audit(
+            load_registry(), "web", "kb.updated", kb_id, {"fields": sorted(_kb_kwargs(payload))}
+        )
+        return JSONResponse(result)
+    except (KeyError, ValueError, FileNotFoundError, RuntimeError, json.JSONDecodeError) as exc:
+        return _api_error(exc)
+
+
+# ---------------------------------------------------------------------------
+# 提案 API
+# ---------------------------------------------------------------------------
+
+
+@mcp.custom_route("/api/proposals", methods=["GET"])
+async def api_proposals(request: Request) -> Response:
+    """按状态和知识库列出提案摘要。"""
+    try:
+        limit = int(request.query_params.get("limit", "100"))
+        items = proposal_service.list_proposals(
+            load_registry(),
+            status=request.query_params.get("status"),
+            kb_id=request.query_params.get("kb_id"),
+            limit=limit,
+        )
+        return JSONResponse({"proposals": items})
+    except (KeyError, ValueError, FileNotFoundError, RuntimeError) as exc:
+        return _api_error(exc)
+
+
+@mcp.custom_route("/api/proposals/{proposal_id}", methods=["GET"])
+async def api_proposal_get(request: Request) -> Response:
+    """返回单条提案详情与审计记录。"""
+    try:
+        return JSONResponse(proposal_service.get_proposal(load_registry(), request.path_params["proposal_id"]))
+    except (KeyError, ValueError, FileNotFoundError, RuntimeError) as exc:
+        return _api_error(exc)
+
+
+@mcp.custom_route("/api/proposals/{proposal_id}/approve", methods=["POST"])
+async def api_proposal_approve(request: Request) -> Response:
+    """批准提案；stale 或非 pending 提案会被拒绝。"""
+    try:
+        payload = await _json_object(request)
+        reviewer = str(payload.get("reviewer") or request.headers.get("X-Agent-Id") or "web")
+        result = proposal_service.approve_proposal(
+            load_registry(),
+            request.path_params["proposal_id"],
+            reviewer=reviewer,
+            note=payload.get("note"),
+        )
+        return JSONResponse(result)
+    except (KeyError, ValueError, FileNotFoundError, RuntimeError, json.JSONDecodeError) as exc:
+        return _api_error(exc)
+
+
+@mcp.custom_route("/api/proposals/{proposal_id}/reject", methods=["POST"])
+async def api_proposal_reject(request: Request) -> Response:
+    """拒绝 pending 或 stale 提案。"""
+    try:
+        payload = await _json_object(request)
+        reviewer = str(payload.get("reviewer") or request.headers.get("X-Agent-Id") or "web")
+        return JSONResponse(
+            proposal_service.reject_proposal(
+                load_registry(),
+                request.path_params["proposal_id"],
+                reviewer=reviewer,
+                note=payload.get("note"),
+            )
+        )
+    except (KeyError, ValueError, FileNotFoundError, RuntimeError, json.JSONDecodeError) as exc:
+        return _api_error(exc)
+
+
+# ---------------------------------------------------------------------------
+# 页面
+# ---------------------------------------------------------------------------
+
+
+@mcp.custom_route("/", methods=["GET"])
+async def page_status(request: Request) -> Response:
+    """索引状态页，表格由 HTMX 片段轮询刷新。"""
+    return _render(request, "index.html", {"active": "status"})
+
+
+@mcp.custom_route("/kbs", methods=["GET"])
+async def page_kbs(request: Request) -> Response:
+    """知识库配置页。"""
+    return _render(request, "kbs.html", {"active": "kbs"})
+
+
+@mcp.custom_route("/proposals", methods=["GET"])
+async def page_proposals(request: Request) -> Response:
+    """提案列表页，支持按状态过滤。"""
+    return _render(
+        request,
+        "proposals.html",
+        {"active": "proposals", "status": request.query_params.get("status") or ""},
+    )
+
+
+@mcp.custom_route("/proposals/{proposal_id}", methods=["GET"])
+async def page_proposal(request: Request) -> Response:
+    """提案详情页，详情片段由 HTMX 加载。"""
+    return _render(
+        request,
+        "proposal.html",
+        {"active": "proposals", "proposal_id": request.path_params["proposal_id"]},
+    )
+
+
+# ---------------------------------------------------------------------------
+# HTMX 片段
+# ---------------------------------------------------------------------------
+
+
+@mcp.custom_route("/partials/status", methods=["GET"])
+async def partial_status(request: Request) -> Response:
+    """返回索引状态表片段。"""
+    try:
+        return _render(request, "_status_table.html", {"kbs": tool.kb_list(load_registry())["knowledge_bases"]})
+    except (KeyError, ValueError, FileNotFoundError, RuntimeError) as exc:
+        return _fragment_error(exc)
+
+
+@mcp.custom_route("/partials/jobs", methods=["GET"])
+async def partial_jobs(request: Request) -> Response:
+    """返回最近任务表片段。"""
+    try:
+        return _render(request, "_jobs_table.html", {"jobs": automation.jobs(limit=100)})
+    except (KeyError, ValueError, FileNotFoundError, RuntimeError) as exc:
+        return _fragment_error(exc)
+
+
+@mcp.custom_route("/partials/kbs/reindex/{kb_id}", methods=["POST"])
+async def partial_reindex(request: Request) -> Response:
+    """HTMX 触发增量重建后返回刷新后的状态表。"""
+    try:
+        automation.enqueue(request.path_params["kb_id"], source="web")
+        return _render(request, "_status_table.html", {"kbs": tool.kb_list(load_registry())["knowledge_bases"]})
+    except (KeyError, ValueError, FileNotFoundError, RuntimeError) as exc:
+        return _fragment_error(exc)
+
+
+@mcp.custom_route("/partials/jobs/retry/{job_id}", methods=["POST"])
+async def partial_job_retry(request: Request) -> Response:
+    """HTMX 重试失败任务后返回刷新后的任务表。"""
+    try:
+        automation.retry(request.path_params["job_id"])
+        return _render(request, "_jobs_table.html", {"jobs": automation.jobs(limit=100)})
+    except (KeyError, ValueError, FileNotFoundError, RuntimeError) as exc:
+        return _fragment_error(exc)
+
+
+@mcp.custom_route("/partials/kbs", methods=["GET"])
+async def partial_kbs(request: Request) -> Response:
+    """返回知识库配置表片段。"""
+    try:
+        return _render(request, "_kb_table.html", {"kbs": tool.kb_list(load_registry())["knowledge_bases"]})
+    except (KeyError, ValueError, FileNotFoundError, RuntimeError) as exc:
+        return _fragment_error(exc)
+
+
+def _form_values(kb: dict[str, Any] | None = None) -> dict[str, Any]:
+    """合并表单默认值与已有知识库配置。
+
+    Args:
+        kb: 已有知识库字典；为空时返回新增默认值。
+
+    Returns:
+        模板可直接读取的字段字典。
+    """
+    values = dict(_FORM_DEFAULTS)
+    if kb:
+        values.update({key: kb.get(key) for key in _FORM_DEFAULTS if key in kb})
+        values["index_mode"] = kb.get("index_mode") or ""
+    return values
+
+
+@mcp.custom_route("/partials/kb-form", methods=["GET"])
+async def partial_kb_form(request: Request) -> Response:
+    """返回新增知识库表单。"""
+    return _render(request, "_kb_form.html", {"values": _form_values(), "mode": "create"})
+
+
+@mcp.custom_route("/partials/kb-form/{kb_id}", methods=["GET"])
+async def partial_kb_edit_form(request: Request) -> Response:
+    """返回编辑知识库表单。"""
+    try:
+        kb = load_registry().kb(request.path_params["kb_id"]).model_dump(mode="json")
+        return _render(request, "_kb_form.html", {"values": _form_values(kb), "mode": "edit"})
+    except (KeyError, ValueError, FileNotFoundError, RuntimeError) as exc:
+        return _fragment_error(exc)
+
+
+@mcp.custom_route("/partials/kbs", methods=["POST"])
+async def partial_kb_save(request: Request) -> Response:
+    """处理新增/编辑表单；成功后返回空表单并通知列表刷新。"""
+    form = await _form_object(request)
+    try:
+        mode = form.get("mode") or "create"
+        kb_id = str(form.get("kb_id") or "").strip()
+        if not kb_id:
+            raise ValueError("kb_id 不能为空")
+        ctx = load_registry()
+        exists = any(kb.kb_id == kb_id for kb in ctx.registry.knowledge_bases)
+        if mode == "create" and exists:
+            raise ValueError(f"kb_id 已存在：{kb_id}")
+        if mode == "edit" and not exists:
+            raise KeyError(f"未知 kb_id：{kb_id}")
+        kwargs: dict[str, Any] = {
+            "display_name": form.get("display_name") or None,
+            "knowledge_root": form.get("knowledge_root") or None,
+            "source_type": form.get("source_type") or None,
+            "index_mode": form.get("index_mode") or None,
+            "index_ref": form.get("index_ref") or None,
+            "vector_enabled": form.get("vector_enabled") in {"on", "true", "1"},
+            "allow_working_ref": form.get("allow_working_ref") in {"on", "true", "1"},
+            "default_authority": form.get("default_authority") or None,
+            "default_write": form.get("default_write") or None,
+        }
+        if form.get("repo"):
+            kwargs["repo"] = form["repo"]
+        if "include" in form:
+            kwargs["include"] = _payload_list(form["include"])
+        if "exclude" in form:
+            kwargs["exclude"] = _payload_list(form["exclude"])
+        result = tool.kb_register(ctx, kb_id, **kwargs)
+        proposal_service.record_kb_audit(
+            load_registry(),
+            "web",
+            "kb.created" if result["action"] == "created" else "kb.updated",
+            kb_id,
+            {"repo": result["knowledge_base"]["repo"]},
+        )
+        return _render(
+            request,
+            "_kb_form.html",
+            {"values": _form_values(), "mode": "create", "saved": True},
+            headers={"HX-Trigger": "refresh, closeKbDialog"},
+        )
+    except (KeyError, ValueError, FileNotFoundError, RuntimeError) as exc:
+        values = _form_values()
+        values.update(form)
+        values["vector_enabled"] = form.get("vector_enabled") in {"on", "true", "1"}
+        values["allow_working_ref"] = form.get("allow_working_ref") in {"on", "true", "1"}
+        return _render(
+            request,
+            "_kb_form.html",
+            {"values": values, "mode": form.get("mode") or "create", "error": str(exc).strip("'\"")},
+        )
+
+
+@mcp.custom_route("/partials/proposals", methods=["GET"])
+async def partial_proposals(request: Request) -> Response:
+    """返回提案列表片段。"""
+    try:
+        items = proposal_service.list_proposals(load_registry(), status=request.query_params.get("status") or None)
+        return _render(request, "_proposal_table.html", {"proposals": items})
+    except (KeyError, ValueError, FileNotFoundError, RuntimeError) as exc:
+        return _fragment_error(exc)
+
+
+@mcp.custom_route("/partials/proposal/{proposal_id}", methods=["GET"])
+async def partial_proposal(request: Request) -> Response:
+    """返回提案详情与审计记录片段。"""
+    try:
+        data = proposal_service.get_proposal(load_registry(), request.path_params["proposal_id"])
+        data["can_review"] = data["proposal"]["status"] == "pending"
+        return _render(request, "_proposal_detail.html", data)
+    except (KeyError, ValueError, FileNotFoundError, RuntimeError) as exc:
+        return _fragment_error(exc)
+
+
+@mcp.custom_route("/partials/proposal/{proposal_id}/approve", methods=["POST"])
+async def partial_proposal_approve(request: Request) -> Response:
+    """HTMX 批准提案并返回刷新后的详情。"""
+    try:
+        form = await _form_object(request)
+        result = proposal_service.approve_proposal(
+            load_registry(),
+            request.path_params["proposal_id"],
+            reviewer="web",
+            note=form.get("note") or None,
+        )
+        data = proposal_service.get_proposal(load_registry(), request.path_params["proposal_id"])
+        data["can_review"] = False
+        message = "已批准并写入知识库"
+        if result.get("pending_commit"):
+            message += "；git-object 库需提交后才会被索引"
+        if result.get("index_error"):
+            message += f"，但索引入队失败：{result['index_error']}"
+        elif result.get("index_job"):
+            message += f"，索引任务 {result['index_job'].get('job_id') or '已就绪'}"
+        data["message"] = message
+        return _render(request, "_proposal_detail.html", data)
+    except (KeyError, ValueError, FileNotFoundError, RuntimeError) as exc:
+        return _render_proposal_error(request, exc)
+
+
+@mcp.custom_route("/partials/proposal/{proposal_id}/reject", methods=["POST"])
+async def partial_proposal_reject(request: Request) -> Response:
+    """HTMX 拒绝提案并返回刷新后的详情。"""
+    try:
+        form = await _form_object(request)
+        proposal_service.reject_proposal(
+            load_registry(),
+            request.path_params["proposal_id"],
+            reviewer="web",
+            note=form.get("note") or None,
+        )
+        data = proposal_service.get_proposal(load_registry(), request.path_params["proposal_id"])
+        data["can_review"] = False
+        data["message"] = "已拒绝该提案"
+        return _render(request, "_proposal_detail.html", data)
+    except (KeyError, ValueError, FileNotFoundError, RuntimeError) as exc:
+        return _render_proposal_error(request, exc)
+
+
+def _render_proposal_error(request: Request, exc: Exception) -> Response:
+    """审核失败时仍渲染详情，并在片段内显示错误信息。
+
+    Args:
+        request: Starlette 请求。
+        exc: 审核异常。
+
+    Returns:
+        带错误提示的提案详情片段。
+    """
+    try:
+        data = proposal_service.get_proposal(load_registry(), request.path_params["proposal_id"])
+    except (KeyError, ValueError, FileNotFoundError, RuntimeError):
+        return _fragment_error(exc)
+    data["can_review"] = data["proposal"]["status"] == "pending"
+    data["error"] = str(exc).strip("'\"")
+    return _render(request, "_proposal_detail.html", data)
 
 
 @mcp.custom_route("/static/{path:path}", methods=["GET"])

@@ -55,14 +55,14 @@ Worker(codex/opencode/gemini) ──MCP──▶ KB Gateway ──▶ 存储
                               Web 管理 UI + /api
 ```
 
-- **KB Gateway**：单实例 MCP + Web 服务，当前 8 个工具；`kb_write_candidate` 属于 P3 规划
+- **KB Gateway**：单实例 MCP + Web 服务，当前 9 个工具，含 `kb_write_candidate` 提案入口
 - **初始化指导**：其他项目调用 `kb_init_guide` 即可获得目录、front matter、registry、首次索引与接入清单；工具本身不写文件
 - **知识库配置**：调用 `kb_register` 可新增或部分更新知识库（仓库目录、知识子目录、索引方式、读写策略、向量开关）；写入前做单库与整体校验，`install_hooks=true` 时可选同机安装 Git hooks。CLI `kb add` 与 MCP `kb_register` 共用同一注册入口与校验，默认值完全一致；`kb add` 仅用于新增，kb_id 重复会直接报错，repo 统一写回绝对路径
 - **Hook 模板**：远程客户端调用 `kb_hooks_template` 拿到渲染好的 `post-commit` / `post-merge` 内容与目标路径，由 Agent 以 LF 写入本地 `.git/hooks`；同机场景直接用 `kb_register(install_hooks=true)` 或 CLI，无需 git 命令即可安装
 - **检索链路**：front matter 过滤 → 向量召回（每库可关闭）+ SQLite BM25 → RRF 融合 → 权威加权；向量关闭、未就绪或运行不可用时明确降级
 - **图片/图表检索（P5 规划）**：架构图、ER 图走 Chinese-CLIP 图片向量，文本与图片表分离
 - **索引**：committed 内容走 Git 对象库（`git show <ref>:<path>`）；watcher、hook 和定时对账统一进入 SQLite 持久化队列，支持幂等、重试和重启恢复
-- **Web 索引管理**：查看队列与索引版本、dirty/waiting_commit、错误，支持手动增量重建和失败重试；提案审查与模型管理属于后续阶段
+- **Web 管理面**：HTMX + Jinja2 单实例管理页，包含索引状态、知识库新增/编辑与提案 diff 审查；提案批准前再次校验 base_version，stale 提案禁止批准；模型管理属 P5
 - **模型依赖**：uv 管理项目；线上模型零本地 ML 依赖，只有首次运行本地模型才安装 `local-models` extra 并下载模型
 - **并发隔离**：每个 Worker 一个独立 `git worktree`
 - **通信**：Worker 之间不直接对话，通过黑板读写同一 key 交换数据契约
@@ -89,11 +89,11 @@ knowledge-base-mcp/
     │   ├── common.py             # 通用工具：run_git / matches_glob / as_str_list / now_iso / resource_root
     │   ├── config/               # 配置层：models（注册表模型）+ registry（上下文与 YAML 加载保存）
     │   ├── core/                 # 纯逻辑层：chunker / parser / bm25 / embedder
-    │   ├── storage/              # 持久化层：vector（LanceDB）/ state（SQLite 状态）/ jobs（任务队列）
-    │   ├── services/             # 用例编排层：indexing / search / automation
-    │   ├── tool/                 # MCP 工具实现：guides / hooks / register / status / search / read / reindex
-    │   ├── api/                  # 协议适配层：mcp_tools（MCP 声明）/ http（REST 路由）/ app（组装与 serve）
-    │   │   └── web/              # Jinja2 模板（templates）与 CSS/JS 静态资源（static）
+    │   ├── storage/              # 持久化层：vector（LanceDB）/ state（SQLite 状态）/ jobs（任务队列）/ proposals（提案与审计）
+    │   ├── services/             # 用例编排层：indexing / search / automation / proposals（共享写与归档）
+    │   ├── tool/                 # MCP 工具实现：guides / hooks / register / status / search / read / reindex / write
+    │   ├── api/                  # 协议适配层：mcp_tools（MCP 声明）/ http（REST 与 HTMX 片段）/ app（组装与 serve）
+    │   │   └── web/              # Jinja2 模板与 HTMX、diff2html 静态资源
     │   ├── cli.py                # 命令行入口
     │   └── desktop.py            # 桌面控制台
     ├── scripts/git_hooks/        # post-commit / post-merge 异步通知模板
@@ -208,7 +208,7 @@ knowledge_bases:
 | **P0（已实现）** | uv 项目 + registry + Markdown 分块 + LanceDB + `kb_search`/`kb_read`/`kb_list` + `kb_init_guide` | Cursor 能检索并溯源；其他项目仅凭工具即可获得完整建库清单 |
 | **P1（已实现）** | SQLite BM25 + RRF + front matter 过滤 + 每库 `vector_enabled` 与明确降级 | 搜字段命中映射行；关闭向量仍可 BM25 检索且不产生向量任务 |
 | **P2（已实现）** | git-object + watcher + hook + 定时对账 + SQLite 持久化队列 + Web 索引状态 | 提交后 30 秒内入队；重复事件幂等；hook 缺失可收敛；重启恢复任务 |
-| **P3** | 提案 + base_version + 审计 + Web 知识库配置与提案 diff 审查 | 并发提案后者标 stale；Web 不能批准 stale，可新增和配置知识库 |
+| **P3（已实现）** | 提案 + base_version + 审计 + Web 知识库配置与提案 diff 审查 | 并发提案后者标 stale；Web 不能批准 stale，可新增和配置知识库 |
 | **P4** | 现成 Agent 作调度器（OpenCode / Claude Code 原生 subagent）+ worktree 分配 + 黑板 + 产物合并 | 调度 Agent 自行拆解并派发子代理，各自在独立 worktree 工作，产物可合并 |
 | **P5** | Web 线上/本地模型管理、按需 local-models、模型代次切换 + 产出归档/ADR + 图片向量（架构图 / ER 图） | 基础安装无 ML 依赖；本地模型全程可观测；切换不混维度；文本与图片可分别重建；知识流转闭环可运行 |
 
