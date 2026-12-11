@@ -127,22 +127,19 @@ def _git_dirty(ctx: RegistryContext, kb: KnowledgeBase) -> dict[str, str]:
 
 
 def _validate_ref(kb: KnowledgeBase, ref: str | None) -> str:
-    """限制自动化只能操作 index_ref 或 serve_refs 中登记的 ref。
+    """限制自动化只操作主索引 ref，避免不同 ref 覆盖同一套索引。
 
     Args:
         kb: 知识库配置。
         ref: 调用方请求的 ref，空值表示主索引 ref。
 
     Returns:
-        实际使用的 ref。
+        当前唯一允许的 ``kb.index_ref``。
 
     Raises:
-        ValueError: ref 未登记。
+        ValueError: 请求了其他 ref；``serve_refs`` 目前只是预留配置。
     """
-    selected = ref or kb.index_ref
-    if selected not in {kb.index_ref, *kb.serve_refs}:
-        raise ValueError(f"ref {selected} 未登记；允许值：{', '.join(dict.fromkeys([kb.index_ref, *kb.serve_refs]))}")
-    return selected
+    return kb.resolve_ref(ref)
 
 
 def enqueue_reindex(
@@ -492,9 +489,8 @@ class AutomationService:
         try:
             ctx, store = self._context_store()
             kb = ctx.kb(job["kb_id"])
-            selected = _validate_ref(kb, job["ref"])
-            target = kb.model_copy(update={"index_ref": selected})
-            report = index_kb(ctx, target, full=job["full"])
+            _validate_ref(kb, job["ref"])
+            report = index_kb(ctx, kb, full=job["full"])
             store.mark_succeeded(
                 job["job_id"],
                 self._owner,

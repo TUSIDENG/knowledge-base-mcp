@@ -17,7 +17,7 @@ def kb_reindex(
     Args:
         ctx: 注册表上下文。
         kb_id: 知识库标识。
-        ref: index_ref 或 serve_refs 中的目标 ref。
+        ref: 目标 ref；当前只允许 ``kb.index_ref``，``serve_refs`` 不改变该限制。
         full: 是否全量重建。
 
     Returns:

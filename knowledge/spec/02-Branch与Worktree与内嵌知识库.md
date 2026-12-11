@@ -4,14 +4,16 @@ systems: [git, kb-gateway]
 doc_type: guide
 status: frozen
 owner: david
-version: 1.2
+version: 1.3
 related: [spec/01-多Agent共享知识库架构.md]
 ---
 # Branch + Worktree 与内嵌知识库的搭配使用指南
 
 > 配套文档：《多 Agent 并发开发 · 共享知识库架构设计》
 > 本文只解决一个问题：**当知识库的物理载体是项目仓库里的 `knowledge/` 目录时，多分支并行开发下它该怎么索引、怎么检索、怎么避免读到错误的版本。**
-> 版本：v1.2（调度方改为现成 Agent，worktree 由薄层分配）
+> 版本：v1.3（补充当前实施边界）
+>
+> 实施状态（2026-12-11）：**本文是多分支并行场景的目标设计，不是当前交付承诺。** 项目当前优先保证跨项目知识库共享，多 Agent 共同处理一个项目暂缓，相关代码未经完整测试。当前 `kb_search` / `kb_read` / `kb_reindex` 只服务 `kb.index_ref`，传 `feature/*`、`working:<task>` 或其他 ref 会明确报错；`serve_refs` 和 `allow_working_ref` 仅保留配置字段，不启用本文描述的多 ref 路由与授权。现有存储仍以单主 ref 为准，从而避免不同 ref 覆盖同一套索引。worktree、黑板和产物合并仅作实验性代码保留，不建议生产使用。
 
 ---
 

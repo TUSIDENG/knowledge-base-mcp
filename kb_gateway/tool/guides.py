@@ -51,7 +51,7 @@ knowledge_bases:
     knowledge_root: ./
     index_mode: filesystem
     index_ref: main
-    serve_refs: [main]
+    serve_refs: [main]      # 预留配置；当前只服务 index_ref
     default_authority: contract
     default_write: proposal_only
     vector_enabled: true

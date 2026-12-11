@@ -53,7 +53,7 @@
       <input type="checkbox" name="vector_enabled" {% if values['vector_enabled'] %}checked{% endif %}> 启用向量
     </label>
     <label class="check">
-      <input type="checkbox" name="allow_working_ref" {% if values['allow_working_ref'] %}checked{% endif %}> 允许索引工作区
+      <input type="checkbox" name="allow_working_ref" {% if values['allow_working_ref'] %}checked{% endif %}> 允许索引工作区（预留，当前不生效）
     </label>
     <label class="wide">include（每行一个 glob）
       <textarea name="include" rows="3">{% if include_value is string %}{{ include_value }}{% else %}{{ include_value | join('\n') }}{% endif %}</textarea>

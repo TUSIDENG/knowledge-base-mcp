@@ -13,6 +13,7 @@ from ..services.automation import AutomationService
 INSTRUCTIONS = (
     "本服务提供共享知识库的检索能力。step1 先调用 kb_list 确认 kb_id 与可检索分区；"
     "step2 用 kb_search 带 kb_id + prefixes 做窄范围检索；step3 用 kb_read 按 path 或 doc_id 取原文。"
+    "当前只服务各库配置的 index_ref；working/feature 等其他 ref 会明确拒绝，serve_refs 不改变该边界。"
     "结果中的 git_ref 是溯源依据，回答时请引用 path 与 heading。"
     "首次接入或新增知识目录时，调用 kb_register 写回注册表，再用 kb_reindex 触发索引。"
     "需要沉淀结论时调用 kb_write_candidate 提交提案，target_path 只能落在允许写入的目录，"
@@ -20,6 +21,9 @@ INSTRUCTIONS = (
     "需要提交后自动触发索引时，同机可直接 kb_register(install_hooks=true) 安装 post-commit/post-merge；"
     "远程客户端改用 kb_hooks_template 获取脚本内容与目标路径，"
     "再由 Agent 以 LF 换行写入本地仓库的 .git/hooks。"
+    "并行开发能力仅作实验性保留、暂缓且未经完整测试；知识共享场景不要依赖 worktree、黑板或产物合并。"
+    "如确需实验，调度方可用 CLI `kb-gateway worktree add` 准备独立目录，"
+    "子代理通过 kb_blackboard_lease / write / read / inspect 交换数据，产物用 artifact collect/merge 处理。"
 )
 
 mcp = MCPServer("kb-gateway", version="0.1.0", instructions=INSTRUCTIONS)
@@ -71,7 +75,7 @@ def kb_register(
     install_hooks: bool = False,
     gateway_url: str = "http://127.0.0.1:8787",
 ) -> dict[str, Any]:
-    """注册或更新知识库目录与索引设置，写回注册表；缺省参数保持原值。install_hooks=true 时同机安装 Git hooks。"""
+    """注册或更新知识库；install_hooks=true 可同机安装 hooks。serve_refs/allow_working_ref 仅为预留，当前只服务 index_ref。"""
     try:
         ctx = load_registry()
     except FileNotFoundError:
@@ -118,9 +122,10 @@ def kb_search(
     filters: dict | None = None,
     top_k: int = 8,
     mode: str = "hybrid",
+    ref: str | None = None,
 ) -> dict[str, Any]:
-    """在单个知识库内混合检索；prefixes 限定目录，filters 支持元数据过滤。"""
-    return _run(lambda ctx: tool.kb_search(ctx, kb_id, query, prefixes, filters, top_k, mode))
+    """在单个知识库内混合检索；当前只服务主 index_ref，其他 ref 会明确拒绝。"""
+    return _run(lambda ctx: tool.kb_search(ctx, kb_id, query, prefixes, filters, top_k, mode, ref))
 
 
 @mcp.tool()
@@ -129,9 +134,10 @@ def kb_read(
     path: str | None = None,
     doc_id: str | None = None,
     with_frontmatter: bool = True,
+    ref: str | None = None,
 ) -> dict[str, Any]:
-    """按 path 或 doc_id 读取文档原文与 front matter。"""
-    return _run(lambda ctx: tool.kb_read(ctx, kb_id, path, doc_id, with_frontmatter))
+    """按安全路径或 doc_id 读取主 index_ref 文档；拒绝路径穿越与其他 ref。"""
+    return _run(lambda ctx: tool.kb_read(ctx, kb_id, path, doc_id, with_frontmatter, ref))
 
 
 @mcp.tool()
@@ -161,3 +167,97 @@ def kb_write_candidate(
 ) -> dict[str, Any]:
     """提交知识写回提案；只入提案队列并返回 proposal_id，不直接修改知识库正文。"""
     return _run(lambda ctx: tool.kb_write_candidate(ctx, kb_id, target_path, content, reason, task_id))
+
+
+@mcp.tool()
+def kb_blackboard_write(
+    run_id: str,
+    key: str,
+    content: str,
+    content_type: str = "markdown",
+    read_scope: str = "run",
+    expected_version: int | None = None,
+    task_id: str | None = None,
+    agent_id: str | None = None,
+) -> dict[str, Any]:
+    """写入黑板数据契约的新版本；expected_version 与最新版不一致时自动登记冲突。"""
+    return _run(
+        lambda ctx: tool.kb_blackboard_write(
+            ctx,
+            run_id,
+            key,
+            content,
+            content_type=content_type,
+            read_scope=read_scope,
+            expected_version=expected_version,
+            agent_id=agent_id,
+            task_id=task_id,
+        )
+    )
+
+
+@mcp.tool()
+def kb_blackboard_read(
+    run_id: str,
+    key: str,
+    version: int | None = None,
+    task_id: str | None = None,
+    agent_id: str | None = None,
+) -> dict[str, Any]:
+    """读取黑板条目并记录 read_version；outdated=true 表示读到的是旧版本。"""
+    return _run(
+        lambda ctx: tool.kb_blackboard_read(
+            ctx,
+            run_id,
+            key,
+            version=version,
+            agent_id=agent_id,
+            task_id=task_id,
+        )
+    )
+
+
+@mcp.tool()
+def kb_blackboard_lease(
+    run_id: str,
+    key: str,
+    ttl_seconds: int = 300,
+    release: bool = False,
+    agent_id: str | None = None,
+) -> dict[str, Any]:
+    """获取或释放黑板 key 的写入租约；租约到期后其他 Agent 可自动接管。"""
+    return _run(
+        lambda ctx: tool.kb_blackboard_lease(
+            ctx,
+            run_id,
+            key,
+            ttl_seconds=ttl_seconds,
+            release=release,
+            agent_id=agent_id,
+        )
+    )
+
+
+@mcp.tool()
+def kb_blackboard_inspect(
+    run_id: str | None = None,
+    key: str | None = None,
+    limit: int = 50,
+    resolve_conflict_id: int | None = None,
+    resolution: str | None = None,
+    decided_by: str | None = None,
+    chosen_version: int | None = None,
+) -> dict[str, Any]:
+    """查看黑板条目与冲突；传入 resolve_conflict_id 时登记仲裁结果。"""
+    return _run(
+        lambda ctx: tool.kb_blackboard_inspect(
+            ctx,
+            run_id=run_id,
+            key=key,
+            limit=limit,
+            resolve_conflict_id=resolve_conflict_id,
+            resolution=resolution,
+            decided_by=decided_by,
+            chosen_version=chosen_version,
+        )
+    )

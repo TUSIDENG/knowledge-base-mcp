@@ -1,4 +1,4 @@
-"""命令行入口：init / kb add / reindex / list / serve。"""
+"""命令行入口：init / kb / reindex / list / jobs / hooks / worktree / artifact / blackboard / serve。"""
 
 from __future__ import annotations
 
@@ -193,8 +193,196 @@ def _cmd_hooks_install(args: argparse.Namespace) -> int:
     return 0
 
 
+def _resolve_repo(args: argparse.Namespace) -> Path:
+    """解析 worktree / 产物命令操作的仓库路径。
+
+    Args:
+        args: 含 ``repo`` 或 ``kb`` 的 CLI 参数。
+
+    Returns:
+        仓库绝对路径；提供 ``kb`` 时从注册表解析。
+
+    Raises:
+        ValueError: 同时提供 ``--repo`` 与 ``--kb``。
+    """
+    kb_id = getattr(args, "kb", None)
+    repo = getattr(args, "repo", None)
+    if kb_id and repo:
+        raise ValueError("--repo 与 --kb 只能二选一")
+    if kb_id:
+        ctx = load_registry(args.config)
+        return ctx.repo_path(ctx.kb(kb_id))
+    return Path(repo or ".").expanduser().resolve()
+
+
+def _sqlite_path(args: argparse.Namespace) -> str:
+    """解析产物或黑板操作使用的 SQLite 路径。
+
+    Args:
+        args: 含可选 ``db`` 的 CLI 参数。
+
+    Returns:
+        ``--db`` 指定路径，或注册表 storage.sqlite_path。
+
+    Raises:
+        ValueError: 注册表未配置 storage。
+    """
+    db = getattr(args, "db", None)
+    if db:
+        return str(Path(db).expanduser())
+    ctx = load_registry(args.config)
+    ctx.registry.require_storage()
+    return ctx.registry.storage.sqlite_path
+
+
+def _cmd_worktree_add(args: argparse.Namespace) -> int:
+    """为任务创建独立 worktree 并输出路径与分支。
+
+    Args:
+        args: 含 task、branch、base、root、repo/kb 的 CLI 参数。
+
+    Returns:
+        进程退出码。
+    """
+    from .orchestrator import worktree
+
+    _print(
+        worktree.add(
+            _resolve_repo(args),
+            args.task,
+            branch=args.branch,
+            base=args.base,
+            root=args.root,
+        )
+    )
+    return 0
+
+
+def _cmd_worktree_list(args: argparse.Namespace) -> int:
+    """列出仓库全部 worktree。
+
+    Args:
+        args: 含 repo/kb 的 CLI 参数。
+
+    Returns:
+        进程退出码。
+    """
+    from .orchestrator import worktree
+
+    _print({"worktrees": worktree.list_worktrees(_resolve_repo(args))})
+    return 0
+
+
+def _cmd_worktree_remove(args: argparse.Namespace) -> int:
+    """回收任务 worktree，可选删除任务分支。
+
+    Args:
+        args: 含 task、force、delete_branch、root、repo/kb 的 CLI 参数。
+
+    Returns:
+        进程退出码。
+    """
+    from .orchestrator import worktree
+
+    _print(
+        worktree.remove(
+            _resolve_repo(args),
+            args.task,
+            force=args.force,
+            delete_branch=args.delete_branch,
+            root=args.root,
+        )
+    )
+    return 0
+
+
+def _cmd_artifact_collect(args: argparse.Namespace) -> int:
+    """收集任务 worktree 相对基准分支的 diff 并写入产物表。
+
+    Args:
+        args: 含 task、base、run_id、root、repo/kb、db 的 CLI 参数。
+
+    Returns:
+        进程退出码。
+    """
+    from .orchestrator import artifacts
+
+    _print(
+        artifacts.collect(
+            _resolve_repo(args),
+            args.task,
+            base=args.base,
+            run_id=args.run_id,
+            root=args.root,
+            store_path=_sqlite_path(args),
+        )
+    )
+    return 0
+
+
+def _cmd_artifact_list(args: argparse.Namespace) -> int:
+    """列出指定调度会话或任务的产物快照。
+
+    Args:
+        args: 含 run_id、task、limit、db 的 CLI 参数。
+
+    Returns:
+        进程退出码。
+    """
+    from .orchestrator.artifacts import ArtifactStore
+
+    store = ArtifactStore(_sqlite_path(args))
+    _print({"artifacts": store.list_artifacts(run_id=args.run_id, task_id=args.task, limit=args.limit)})
+    return 0
+
+
+def _cmd_artifact_merge(args: argparse.Namespace) -> int:
+    """按顺序合并任务分支；默认 dry-run，显式 --apply 才写入主工作区。
+
+    Args:
+        args: 含 task 列表、target、run_id、apply、root、repo/kb、db 的 CLI 参数。
+
+    Returns:
+        进程退出码。
+    """
+    from .orchestrator import merger
+
+    result = merger.merge_tasks(
+        _resolve_repo(args),
+        args.task,
+        target=args.target,
+        run_id=args.run_id,
+        apply=args.apply,
+        root=args.root,
+        store_path=_sqlite_path(args),
+    )
+    _print(result)
+    return 0 if result["status"] != "conflict" else 1
+
+
+def _cmd_blackboard_list(args: argparse.Namespace) -> int:
+    """查看黑板条目与待仲裁冲突。
+
+    Args:
+        args: 含 run_id、key、limit、db 的 CLI 参数。
+
+    Returns:
+        进程退出码。
+    """
+    from .storage.blackboard import BlackboardStore
+
+    store = BlackboardStore(_sqlite_path(args))
+    _print(
+        {
+            "entries": store.list_entries(run_id=args.run_id, key=args.key, limit=args.limit),
+            "conflicts": store.list_conflicts(run_id=args.run_id, limit=args.limit),
+        }
+    )
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="kb-gateway", description="MCP 知识库网关（P2）")
+    parser = argparse.ArgumentParser(prog="kb-gateway", description="MCP 知识库网关")
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument(
         "--config",
@@ -250,6 +438,72 @@ def build_parser() -> argparse.ArgumentParser:
     hooks_install.add_argument("--kb", required=True)
     hooks_install.add_argument("--url", default="http://127.0.0.1:8787")
     hooks_install.set_defaults(func=_cmd_hooks_install)
+
+    worktree = sub.add_parser("worktree", help="管理 Worker 的独立 git worktree", parents=[common])
+    wt_sub = worktree.add_subparsers(dest="action", required=True)
+
+    wt_add = wt_sub.add_parser("add", help="为任务创建 worktree", parents=[common])
+    wt_add.add_argument("--task", required=True, help="任务 ID，例如 w-t1")
+    wt_add.add_argument("--repo", help="仓库路径，默认为当前目录")
+    wt_add.add_argument("--kb", help="从注册表解析仓库路径，与 --repo 二选一")
+    wt_add.add_argument("--branch", help="分支名，默认 agent/<task>")
+    wt_add.add_argument("--base", default="main", help="新分支起点，默认 main（不存在时回退 master）")
+    wt_add.add_argument("--root", help="worktree 存放根目录，默认 <repo>/.worktrees")
+    wt_add.set_defaults(func=_cmd_worktree_add)
+
+    wt_list = wt_sub.add_parser("list", help="列出全部 worktree", parents=[common])
+    wt_list.add_argument("--repo")
+    wt_list.add_argument("--kb")
+    wt_list.set_defaults(func=_cmd_worktree_list)
+
+    wt_remove = wt_sub.add_parser("remove", help="回收任务 worktree", parents=[common])
+    wt_remove.add_argument("--task", required=True)
+    wt_remove.add_argument("--repo")
+    wt_remove.add_argument("--kb")
+    wt_remove.add_argument("--force", action="store_true", help="丢弃未提交改动")
+    wt_remove.add_argument("--delete-branch", action="store_true", help="同时删除任务分支")
+    wt_remove.add_argument("--root")
+    wt_remove.set_defaults(func=_cmd_worktree_remove)
+
+    artifact = sub.add_parser("artifact", help="收集与合并子代理产物", parents=[common])
+    art_sub = artifact.add_subparsers(dest="action", required=True)
+
+    art_collect = art_sub.add_parser("collect", help="收集任务 diff 并写入产物表", parents=[common])
+    art_collect.add_argument("--task", required=True)
+    art_collect.add_argument("--repo")
+    art_collect.add_argument("--kb")
+    art_collect.add_argument("--base", default="main")
+    art_collect.add_argument("--run-id", default="default")
+    art_collect.add_argument("--root")
+    art_collect.add_argument("--db", help="SQLite 路径，默认取注册表 storage.sqlite_path")
+    art_collect.set_defaults(func=_cmd_artifact_collect)
+
+    art_list = art_sub.add_parser("list", help="列出产物快照", parents=[common])
+    art_list.add_argument("--run-id")
+    art_list.add_argument("--task")
+    art_list.add_argument("--limit", type=int, default=50)
+    art_list.add_argument("--db")
+    art_list.set_defaults(func=_cmd_artifact_list)
+
+    art_merge = art_sub.add_parser("merge", help="按依赖顺序合并任务分支", parents=[common])
+    art_merge.add_argument("--task", action="append", required=True, help="可重复，按依赖顺序传入")
+    art_merge.add_argument("--repo")
+    art_merge.add_argument("--kb")
+    art_merge.add_argument("--target", default="main", help="目标分支，默认 main（不存在时回退 master）")
+    art_merge.add_argument("--run-id", default="default")
+    art_merge.add_argument("--root")
+    art_merge.add_argument("--db")
+    art_merge.add_argument("--apply", action="store_true", help="实际执行合并；缺省只做 dry-run")
+    art_merge.set_defaults(func=_cmd_artifact_merge)
+
+    blackboard = sub.add_parser("blackboard", help="查看黑板条目与冲突", parents=[common])
+    bb_sub = blackboard.add_subparsers(dest="action", required=True)
+    bb_list = bb_sub.add_parser("list", help="列出黑板条目与待仲裁冲突", parents=[common])
+    bb_list.add_argument("--run-id")
+    bb_list.add_argument("--key")
+    bb_list.add_argument("--limit", type=int, default=50)
+    bb_list.add_argument("--db")
+    bb_list.set_defaults(func=_cmd_blackboard_list)
 
     serve = sub.add_parser("serve", help="启动 MCP 服务", parents=[common])
     serve.add_argument(

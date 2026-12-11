@@ -111,10 +111,44 @@ def test_read_by_path_and_doc_id(context) -> None:
     assert doc["front_matter"]["doc_type"] == "contract"
     assert "# 订单同步契约" in doc["content"]
     assert not doc["content"].lstrip().startswith("---")
+    assert doc["ref"] == "main"
 
     by_id = tool.kb_read(ctx, doc_id=doc["doc_id"], with_frontmatter=True)
     assert by_id["path"] == doc["path"]
     assert by_id["content"].startswith("---")
+
+
+def test_read_rejects_paths_outside_knowledge_root(context) -> None:
+    """相对路径、反斜杠和绝对路径都不能逃出 knowledge_root。"""
+    ctx, repo, api = context
+    index_kb(ctx, ctx.kb("demo"), full=True)
+    (repo / "outside.md").write_text("# 库外文件\n", encoding="utf-8")
+
+    absolute_inside = tool.kb_read(ctx, path=str(api / "order-sync.md"))
+    assert absolute_inside["path"] == "knowledge/api/order-sync.md"
+
+    for unsafe in ("../outside.md", "knowledge/../outside.md", "..\\outside.md"):
+        with pytest.raises(ValueError, match="不能包含"):
+            tool.kb_read(ctx, kb_id="demo", path=unsafe)
+    with pytest.raises(ValueError, match="知识库目录"):
+        tool.kb_read(ctx, path=str(repo / "outside.md"))
+
+
+def test_only_primary_index_ref_is_served(context) -> None:
+    """serve_refs 不能启用多 ref；working/feature ref 会明确拒绝。"""
+    ctx, _repo, _api = context
+    index_kb(ctx, ctx.kb("demo"), full=True)
+    ctx.kb("demo").serve_refs.append("feature/other")
+
+    assert tool.kb_search(ctx, "demo", "订单", ref="main")["ref"] == "main"
+    assert tool.kb_read(ctx, kb_id="demo", path="api/order-sync.md", ref="main")["ref"] == "main"
+    for unsupported in ("working:t1", "feature/other"):
+        with pytest.raises(ValueError, match="仅支持知识库主索引"):
+            tool.kb_search(ctx, "demo", "订单", ref=unsupported)
+        with pytest.raises(ValueError, match="仅支持知识库主索引"):
+            tool.kb_read(ctx, kb_id="demo", path="api/order-sync.md", ref=unsupported)
+        with pytest.raises(ValueError, match="仅支持知识库主索引"):
+            tool.kb_reindex(ctx, "demo", ref=unsupported)
 
 
 def test_incremental_and_delete(context) -> None:

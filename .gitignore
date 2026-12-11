@@ -10,6 +10,9 @@ build/
 dist/
 *.egg-info/
 
+# Parallel worker worktrees (P4 thin layer)
+.worktrees/
+
 # Python cache and tooling
 __pycache__/
 *.py[cod]

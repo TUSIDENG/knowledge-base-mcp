@@ -8,7 +8,7 @@ from kb_gateway.api import mcp
 
 
 def test_mcp_tools_registered() -> None:
-    """P0 工具保持注册，P2 统计与异步重建工具同时可用。"""
+    """P0 工具保持注册，P2/P3/P4 新增工具同时可用。"""
     tools = asyncio.run(mcp.list_tools())
     by_name = {tool.name: tool for tool in tools}
     assert {
@@ -21,6 +21,10 @@ def test_mcp_tools_registered() -> None:
         "kb_stat",
         "kb_reindex",
         "kb_write_candidate",
+        "kb_blackboard_write",
+        "kb_blackboard_read",
+        "kb_blackboard_lease",
+        "kb_blackboard_inspect",
     } <= by_name.keys()
     assert all(tool.description for tool in tools)
     assert by_name["kb_search"].input_schema["properties"]["mode"]["default"] == "hybrid"

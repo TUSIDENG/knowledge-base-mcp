@@ -110,6 +110,29 @@ class KnowledgeBase(BaseModel):
             raise ValueError(f"{self.kb_id}: embedded 知识库必须使用 git-object 索引")
         return self
 
+    def resolve_ref(self, ref: str | None = None) -> str:
+        """返回当前唯一可服务的索引 ref，拒绝尚未实现的多 ref 路由。
+
+        当前存储以 ``(kb_id, path)`` 为文档主键，只保存一个权威版本。
+        ``serve_refs`` 与 ``allow_working_ref`` 是预留配置，不能绕过此限制。
+
+        Args:
+            ref: 调用方请求的 ref；空值表示配置的 ``index_ref``。
+
+        Returns:
+            当前知识库的 ``index_ref``。
+
+        Raises:
+            ValueError: 请求了 ``working:<task>``、特性分支或其他非主索引 ref。
+        """
+        selected = ref or self.index_ref
+        if selected != self.index_ref:
+            raise ValueError(
+                f"当前版本仅支持知识库主索引 ref={self.index_ref}；"
+                f"ref={selected} 属于暂缓的多分支/并行开发能力"
+            )
+        return selected
+
 
 class Registry(BaseModel):
     version: int = 1

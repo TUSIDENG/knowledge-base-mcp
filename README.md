@@ -1,8 +1,8 @@
 # knowledge-base-mcp
 
-> 自建的多 Agent 共享知识库网关。用一套 MCP 协议，让 Cursor / Codex / OpenCode / Gemini 这些编码 Agent 共用同一份项目知识，并可单 Agent 直连开发、或由现成调度 Agent（OpenCode / Claude Code 原生 subagent）编排多个子代理并行开发。
+> 自建的多 Agent 共享知识库网关。用一套 MCP 协议，让 Cursor / Codex / OpenCode / Gemini 等编码 Agent 共用多项目、可溯源的知识。**当前重点是跨项目知识库共享，不是多 Agent 并发修改同一项目。**
 
-**当前状态：P0–P2 已实现**。包含 uv 工程、Registry、Markdown 分块、LanceDB 向量、SQLite BM25、RRF 混合检索、向量降级、watcher、Git hook、定时对账、持久化队列和 Web 索引状态；提供 `kb_init_guide` / `kb_register` / `kb_hooks_template` / `kb_list` / `kb_search` / `kb_read` / `kb_stat` / `kb_reindex` 八个 MCP 工具与 CLI。P3 起的提案、编排和模型/图片管理尚未实现，设计见 `knowledge/spec/`。
+**当前稳定范围：P0–P3 + 单主 ref 知识共享**。包含 Registry、混合检索、索引自动化、Web 状态与提案审查。P4 的 worktree、黑板和产物合并代码仅作实验性保留，**并行开发暂缓演进、未经完整测试，不建议用于生产**；完整 working-ref 路由尚未启用。服务提供 13 个 MCP 工具与对应 CLI，其中 4 个黑板工具同属实验能力。
 
 ---
 
@@ -13,7 +13,7 @@
 它解决三个现实问题：
 
 1. **Agent 之间知识不共享** —— 每个 Agent 的上下文窗口是孤岛，上一个任务里踩过的坑，下一个任务重新踩。
-2. **并行开发时契约不一致** —— 多个 Worker 同时开发，各自基于"记忆里的接口"写代码，联调必炸。
+2. **跨项目契约不一致** —— OMS、PDM、ERP 等项目的 Agent 各自基于“记忆里的接口”写代码，缺少统一、可溯源的契约来源。
 3. **知识无法沉淀** —— 开发产出散落在各个分支、各个窗口里，项目做完就丢了。
 
 ---
@@ -40,32 +40,34 @@
 | 分区（partition） | 仓库内的目录前缀 | `spec/`、`decisions/`、`cross-system/` |
 | `authority` | 内容权威级 | `contract`（检索结果加权，提示词最高优先级）/ `note` |
 | `write_policy` | 写入通道 | `read_only` / `proposal_only` / `true`（允许直写） |
-| `ref` | 检索的 Git 版本 | `main`（默认基准）/ `feature/*` / `working:<task>`（未提交草稿） |
-| 提案（proposal） | Worker 的知识写回请求 | 带 `base_version` 校验，防止并发覆盖 |
-| 黑板（blackboard） | 异构 Agent 的共享状态 | SQLite 表，带版本号与写入租约 |
+| `ref` | 当前唯一服务的知识版本 | 仅 `kb.index_ref`（通常 `main`）；`feature/*`、`working:<task>` 会明确拒绝 |
+| 提案（proposal） | Agent 的知识写回请求 | 带 `base_version` 校验，防止并发覆盖 |
+| 黑板（blackboard） | 实验性的跨 Worker 状态 | 代码保留但暂缓演进，未经完整测试 |
 
 ---
 
 ## 架构速览
 
 ```
-Worker(codex/opencode/gemini) ──MCP──▶ KB Gateway ──▶ 存储
-     ↑                              ↑        ↑
- 调度 Agent(现成,可选)              │        └─ Watcher / Git Hook / 定时对账
+Agent(codex/opencode/gemini) ──MCP──▶ KB Gateway ──▶ 存储
+                                    ↑        ↑
+ 调度 Agent（实验性，暂缓）           │        └─ Watcher / Git Hook / 定时对账
                               Web 管理 UI + /api
 ```
 
-- **KB Gateway**：单实例 MCP + Web 服务，当前 9 个工具，含 `kb_write_candidate` 提案入口
+- **KB Gateway**：单实例 MCP + Web 服务，当前 13 个工具，含 `kb_write_candidate` 提案入口与 4 个黑板工具
 - **初始化指导**：其他项目调用 `kb_init_guide` 即可获得目录、front matter、registry、首次索引与接入清单；工具本身不写文件
 - **知识库配置**：调用 `kb_register` 可新增或部分更新知识库（仓库目录、知识子目录、索引方式、读写策略、向量开关）；写入前做单库与整体校验，`install_hooks=true` 时可选同机安装 Git hooks。CLI `kb add` 与 MCP `kb_register` 共用同一注册入口与校验，默认值完全一致；`kb add` 仅用于新增，kb_id 重复会直接报错，repo 统一写回绝对路径
 - **Hook 模板**：远程客户端调用 `kb_hooks_template` 拿到渲染好的 `post-commit` / `post-merge` 内容与目标路径，由 Agent 以 LF 写入本地 `.git/hooks`；同机场景直接用 `kb_register(install_hooks=true)` 或 CLI，无需 git 命令即可安装
-- **检索链路**：front matter 过滤 → 向量召回（每库可关闭）+ SQLite BM25 → RRF 融合 → 权威加权；向量关闭、未就绪或运行不可用时明确降级
+- **检索链路**：front matter 过滤 → 向量召回（每库可关闭）+ SQLite BM25 → RRF 融合 → 权威加权；向量关闭、未就绪或运行不可用时明确降级。`kb_search` / `kb_read` / `kb_reindex` 只服务配置的 `index_ref`，其他 ref 明确报错
+- **版本边界**：`serve_refs` 与 `allow_working_ref` 仅为预留配置，不启用多 ref 或 working 草稿；避免不同分支覆盖同一套索引
 - **图片/图表检索（P5 规划）**：架构图、ER 图走 Chinese-CLIP 图片向量，文本与图片表分离
 - **索引**：committed 内容走 Git 对象库（`git show <ref>:<path>`）；watcher、hook 和定时对账统一进入 SQLite 持久化队列，支持幂等、重试和重启恢复
 - **Web 管理面**：HTMX + Jinja2 单实例管理页，包含索引状态、知识库新增/编辑与提案 diff 审查；提案批准前再次校验 base_version，stale 提案禁止批准；模型管理属 P5
 - **模型依赖**：uv 管理项目；线上模型零本地 ML 依赖，只有首次运行本地模型才安装 `local-models` extra 并下载模型
-- **并发隔离**：每个 Worker 一个独立 `git worktree`
-- **通信**：Worker 之间不直接对话，通过黑板读写同一 key 交换数据契约
+- **并发隔离（实验性，暂缓）**：每个 Worker 一个独立 `git worktree`；代码保留但未经完整测试
+- **黑板通信（实验性，暂缓）**：4 个 MCP 工具覆盖写、读、租约与冲突仲裁，不属于当前知识共享稳定闭环
+- **产物合并（实验性，暂缓）**：`artifact merge` 默认 dry-run，`--apply` 才合并；多任务 apply 非原子，冲突只 abort 当前合并
 - **调度控制面（可选）**：可用 T3 Code 作为外层控制面包裹 Codex / Claude Code / OpenCode 等，提供多端访问、会话持久化与远程审批；与知识库 MCP 正交集成（见 [使用指南](knowledge/guides/t3code-使用指南.md)）
 
 ---
@@ -86,12 +88,13 @@ knowledge-base-mcp/
 └── 代码目录
     ├── pyproject.toml + uv.lock   # uv 项目；local-models 为可选 extra；jinja2 用于 Web 模板
     ├── kb_gateway/
-    │   ├── common.py             # 通用工具：run_git / matches_glob / as_str_list / now_iso / resource_root
+    │   ├── common.py             # 通用工具：run_git / matches_glob / as_str_list / now_iso / new_ulid
     │   ├── config/               # 配置层：models（注册表模型）+ registry（上下文与 YAML 加载保存）
     │   ├── core/                 # 纯逻辑层：chunker / parser / bm25 / embedder
-    │   ├── storage/              # 持久化层：vector（LanceDB）/ state（SQLite 状态）/ jobs（任务队列）/ proposals（提案与审计）
-    │   ├── services/             # 用例编排层：indexing / search / automation / proposals（共享写与归档）
-    │   ├── tool/                 # MCP 工具实现：guides / hooks / register / status / search / read / reindex / write
+    │   ├── storage/              # 持久化层：vector / state / jobs / proposals / blackboard（黑板四表）
+    │   ├── services/             # 用例编排层：indexing / search / automation / proposals
+    │   ├── orchestrator/         # P4 薄层：worktree 生命周期 / 产物收集 / 三方合并与冲突回退
+    │   ├── tool/                 # MCP 工具实现：guides / hooks / register / status / search / read / reindex / write / blackboard
     │   ├── api/                  # 协议适配层：mcp_tools（MCP 声明）/ http（REST 与 HTMX 片段）/ app（组装与 serve）
     │   │   └── web/              # Jinja2 模板与 HTMX、diff2html 静态资源
     │   ├── cli.py                # 命令行入口
@@ -99,7 +102,7 @@ knowledge-base-mcp/
     ├── scripts/git_hooks/        # post-commit / post-merge 异步通知模板
     ├── tests/                    # pytest 套件
     ├── packaging/                # PyInstaller spec 与构建脚本
-    └── config/                   # kb_registry.yaml；授权与编排配置仍属后续阶段
+    └── config/                   # kb_registry.yaml；授权配置仍属后续阶段
 ```
 
 > 注意这个仓库自身的示范性：**它既是网关的代码工程，同时又是一个 `source_type: embedded` 的知识库**。`knowledge/` 目录随代码一起 Git 版本管理，改了设计文档和改代码走同一套评审。
@@ -139,13 +142,27 @@ uv run kb-gateway hooks install --config config/kb_registry.yaml --kb knowledge-
 # 8. 查看持久化任务；失败任务用 jobs retry <job_id> 重试
 uv run kb-gateway jobs list --config config/kb_registry.yaml --kb knowledge-base-mcp
 
+# 以下 9-11 是实验性并行开发命令，不是知识库共享的必要步骤。
+# 该方向暂缓演进且未经完整测试，生产环境请勿使用。
+
+# 9. 为并行任务创建独立 worktree（默认分支 agent/<task>，目录 .worktrees/w-<task>）
+uv run kb-gateway worktree add --repo . --task w-t1
+
+# 10. 收集任务产物；默认 dry-run 检查冲突，--apply 才实际合并
+uv run kb-gateway artifact collect --config config/kb_registry.yaml --repo . --task w-t1 --run-id run-1
+uv run kb-gateway artifact merge --config config/kb_registry.yaml --repo . --task w-t1 --run-id run-1
+uv run kb-gateway artifact merge --config config/kb_registry.yaml --repo . --task w-t1 --run-id run-1 --apply
+
+# 11. 查看黑板条目与待仲裁冲突（写入/读取走 MCP 的 kb_blackboard_* 工具）
+uv run kb-gateway blackboard list --config config/kb_registry.yaml --run-id run-1
+
 # 仅当准备运行本地向量模型时才安装；纯线上模式不需要
 uv sync --extra local-models
 ```
 
-`kb_search` 默认使用 `mode=hybrid`，向量与 BM25 经 RRF 融合。`vector_enabled=false` 时仍建立 SQLite 全文索引且不调用 Embedder，hybrid 自动降级为 BM25；向量补建未完成时返回 `vector_not_ready`。向量化默认使用 `type: builtin` 的离线哈希占位模型，仅用于冒烟，生产请配置 `online` 或 `local`。
+`kb_search` 默认使用 `mode=hybrid`，向量与 BM25 经 RRF 融合。`vector_enabled=false` 时仍建立 SQLite 全文索引且不调用 Embedder，hybrid 自动降级为 BM25；向量补建未完成时返回 `vector_not_ready`。`kb_search` / `kb_read` 的可选 `ref` 目前只接受该库的 `index_ref`，`working:<task>` 和其他分支会明确报错。向量化默认使用 `type: builtin` 的离线哈希占位模型，仅用于冒烟，生产请配置 `online` 或 `local`。
 
-HTTP 服务默认启用 1 秒轮询 watcher、5 秒去抖和 15 分钟定时对账；Git 未提交修改只标记 `dirty/waiting_commit`，提交后由 hook 或对账入队。P3+ 待实现：提案与审计、Agent 编排、模型代次管理、图片向量和 `doctor`。
+HTTP 服务默认启用 1 秒轮询 watcher、5 秒去抖和 15 分钟定时对账；Git 未提交修改只标记 `dirty/waiting_commit`，提交后由 hook 或对账入队。P5 待实现：模型代次管理、图片向量、产出归档增强和 `doctor`。
 
 最小可用配置：
 
@@ -209,7 +226,7 @@ knowledge_bases:
 | **P1（已实现）** | SQLite BM25 + RRF + front matter 过滤 + 每库 `vector_enabled` 与明确降级 | 搜字段命中映射行；关闭向量仍可 BM25 检索且不产生向量任务 |
 | **P2（已实现）** | git-object + watcher + hook + 定时对账 + SQLite 持久化队列 + Web 索引状态 | 提交后 30 秒内入队；重复事件幂等；hook 缺失可收敛；重启恢复任务 |
 | **P3（已实现）** | 提案 + base_version + 审计 + Web 知识库配置与提案 diff 审查 | 并发提案后者标 stale；Web 不能批准 stale，可新增和配置知识库 |
-| **P4** | 现成 Agent 作调度器（OpenCode / Claude Code 原生 subagent）+ worktree 分配 + 黑板 + 产物合并 | 调度 Agent 自行拆解并派发子代理，各自在独立 worktree 工作，产物可合并 |
+| **P4（实验性，暂缓）** | worktree 分配 + 黑板 + 产物合并代码保留；不是当前项目重点 | 未经完整测试，不建议生产使用；完整 working-ref 路由与授权隔离未启用 |
 | **P5** | Web 线上/本地模型管理、按需 local-models、模型代次切换 + 产出归档/ADR + 图片向量（架构图 / ER 图） | 基础安装无 ML 依赖；本地模型全程可观测；切换不混维度；文本与图片可分别重建；知识流转闭环可运行 |
 
 ---
@@ -220,8 +237,8 @@ knowledge_bases:
 
 | 文档 | 内容 |
 |---|---|
-| [knowledge/spec/01-多Agent共享知识库架构.md](knowledge/spec/01-多Agent共享知识库架构.md) | 架构与四层映射、Registry、7 个 MCP 工具、持久化队列、检索降级、图片/图表向量、T3 Code 可选调度控制面、Web 知识库/索引/提案/模型管理、uv 可选依赖、黑板与调度、工程部署和风险清单 |
-| [knowledge/spec/02-Branch与Worktree与内嵌知识库.md](knowledge/spec/02-Branch与Worktree与内嵌知识库.md) | branch 与 worktree、Git 对象索引、ref 授权、watcher/hook/轮询对账、未提交变更处理、异步 hook、五种典型场景与反模式 |
+| [knowledge/spec/01-多Agent共享知识库架构.md](knowledge/spec/01-多Agent共享知识库架构.md) | 知识共享架构、Registry、MCP 工具、持久化队列、检索降级与提案；并行调度/黑板为暂缓的目标设计 |
+| [knowledge/spec/02-Branch与Worktree与内嵌知识库.md](knowledge/spec/02-Branch与Worktree与内嵌知识库.md) | 多分支/working-ref 的目标设计；当前只服务主 `index_ref`，不承诺该文档的并行语义已实现 |
 | [knowledge/decisions/adr-003-向量模型与向量数据库选型.md](knowledge/decisions/adr-003-向量模型与向量数据库选型.md) | 向量与向量库原理、文本/图片模型候选对比、LanceDB 选型依据与代价、容量估算与演进路线 |
 | [knowledge/guides/agent-mcp-配置.md](knowledge/guides/agent-mcp-配置.md) | kb-gateway HTTP MCP 常驻，Cursor / Trae / Codex / OpenCode / Claude Code 接入配置与排错 |
 | [knowledge/guides/kb-gateway-安装使用与打包发布指南.md](knowledge/guides/kb-gateway-安装使用与打包发布指南.md) | kb-gateway 安装形态、首次配置、升级卸载、跨平台构建、GitHub Release 与 PyPI 发布边界 |

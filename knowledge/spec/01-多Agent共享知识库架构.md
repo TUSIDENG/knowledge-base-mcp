@@ -4,16 +4,16 @@ systems: [kb-gateway]
 doc_type: rfc
 status: frozen
 owner: david
-version: 1.5
+version: 1.6
 related: [spec/02-Branch与Worktree与内嵌知识库.md, decisions/adr-003-向量模型与向量数据库选型.md, guides/t3code-使用指南.md]
 ---
 # 多 Agent 并发开发 · 共享知识库架构设计
 
-> 版本：v1.5（引入 T3 Code 作为可选调度控制面：多端管理调度 Agent、会话持久化，与本项目通过 MCP 正交集成）
-> 适用场景：个人 / 小团队，维护多个独立项目（如 ERP 中台 + OMS + RPS + PDM），需要多个编码 Agent 各自开发或由一个调度 Agent 统一编排并行开发，所有 Agent 共享同一套项目知识库。
+> 版本：v1.6（明确知识共享优先；并行开发降级为实验性目标设计）
+> 适用场景：个人 / 小团队，维护多个独立项目（如 ERP 中台 + OMS + RPS + PDM），让不同编码 Agent 共享同一套跨项目、可溯源的知识库。
 > 配套文档：《Branch + Worktree 与内嵌知识库搭配使用指南》
 >
-> 实现状态（2026-12-08）：P0–P2 已落地。当前默认 hybrid 检索，BM25 分块持久化在 SQLite；自动化由 `services/automation.py` / `storage/jobs.py` 提供，以 KB/ref 增量任务包裹 `index_kb` 的文档级哈希增量。watcher 采用 1 秒主工作区轮询、5 秒去抖和 15 分钟对账；HTTP 服务同时提供 MCP、索引 API 与状态页（默认 8787），状态页使用 Jinja2 模板与静态资源。代码已按 config / core / storage / services / tool / api 分层，正文中的文件名与结构图为设计时快照，不再逐处回改。P3 起的提案、编排、模型代次和图片向量仍以本文目标设计为准，尚未实现。
+> 实施状态（2026-12-11）：**当前项目重点是知识库共享，不是多 Agent 共同修改同一项目。** P0–P3 与单主 ref 检索是当前稳定范围；P4 的 worktree、黑板和产物合并代码仅作实验性保留，并行开发暂缓演进、未经完整测试，不作为生产承诺。`kb_search` / `kb_read` / `kb_reindex` 只服务各库配置的 `index_ref`，其他 ref 会明确拒绝；`serve_refs`、`allow_working_ref` 以及本文的调度/多分支授权内容是预留或目标设计，尚未启用。正文中的工程结构与阶段描述保留为设计演进记录，交付状态以本节和 README 为准。
 
 ---
 

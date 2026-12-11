@@ -50,14 +50,14 @@ def kb_register(
         source_type: ``embedded`` 或 ``external``；``embedded`` 只索引已提交内容。
         index_mode: ``git-object`` 或 ``filesystem``；不传时按 source_type 推导。
         index_ref: 索引使用的分支或引用，默认 ``main``。
-        serve_refs: 允许检索的引用列表，新增时默认等于 ``[index_ref]``。
+        serve_refs: 预留的多 ref 配置；当前检索仍只服务 ``index_ref``。
         display_name: 展示名称，默认与 kb_id 相同。
         vector_enabled: 是否启用向量检索；关闭后仅走 BM25。
         include: 文件包含规则，默认 ``["**/*.md"]``。
         exclude: 文件排除规则，新增时默认忽略 ``.obsidian`` 与 ``.trash``。
         default_authority: 默认权威级别。
         default_write: 默认写入策略；新增 external 时默认 ``proposal_only``。
-        allow_working_ref: 是否允许索引未提交的工作区内容。
+        allow_working_ref: 预留配置；当前不索引或提供 working ref 草稿。
         prefix_rules: 目录前缀规则列表，每项包含 glob 与可选 authority/write。
         install_hooks: 为真时在本服务所在机器写入 post-commit/post-merge。
         gateway_url: hook 回调的常驻网关地址。

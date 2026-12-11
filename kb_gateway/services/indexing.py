@@ -200,13 +200,49 @@ def _chunks_for(doc: SourceDoc) -> list[Chunk]:
     return chunk_plain(doc.text)
 
 
+def normalize_kb_path(path: str) -> str:
+    """把用户输入规范化为知识库内的 POSIX 相对路径。
+
+    Args:
+        path: 调用方提供的相对路径；反斜杠按路径分隔符处理。
+
+    Returns:
+        不含 ``.``、``..``、盘符或绝对路径前缀的安全相对路径。
+
+    Raises:
+        ValueError: 路径为空、包含父目录跳转、盘符或绝对路径。
+    """
+    raw = path.strip().replace("\\", "/")
+    candidate = PurePosixPath(raw)
+    if not raw or candidate.is_absolute() or Path(path).drive:
+        raise ValueError("知识库路径必须是非空的相对路径，不能包含盘符")
+    if any(part == ".." for part in candidate.parts):
+        raise ValueError("知识库路径不能包含 ..")
+    parts = [part for part in candidate.parts if part not in {"", "."}]
+    if not parts:
+        raise ValueError("知识库路径不能为空")
+    return PurePosixPath(*parts).as_posix()
+
+
 def read_source(ctx: RegistryContext, kb: KnowledgeBase, path: str) -> tuple[str, str]:
-    """返回 (正文, git_ref)；git-object 模式读取已索引的 ref，保证与索引一致。"""
+    """返回 (正文, git_ref)；git-object 模式读取已索引的 ref，保证与索引一致。
+
+    Raises:
+        ValueError: 路径越出知识库目录，或符号链接解析后指向库外。
+    """
+    normalized = normalize_kb_path(path)
     if kb.index_mode == "git-object":
         repo = ctx.repo_path(kb)
         commit = run_git(repo, "rev-parse", f"{kb.index_ref}^{{commit}}").strip()
-        return run_git(repo, "show", f"{commit}:{path}"), f"{kb.index_ref}@{commit[:12]}"
-    file = ctx.repo_path(kb) / PurePosixPath(path)
+        return run_git(repo, "show", f"{commit}:{normalized}"), f"{kb.index_ref}@{commit[:12]}"
+
+    repo = ctx.repo_path(kb).resolve()
+    knowledge_root = (repo / kb.knowledge_root).resolve()
+    file = (repo / PurePosixPath(normalized)).resolve()
+    try:
+        file.relative_to(knowledge_root)
+    except ValueError as exc:
+        raise ValueError("读取路径越出知识库目录") from exc
     return file.read_text(encoding="utf-8", errors="replace"), "worktree"
 
 
