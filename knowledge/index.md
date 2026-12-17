@@ -26,7 +26,7 @@ version: 1.6
 |---|---|---|
 | [spec/01-多Agent共享知识库架构.md](spec/01-多Agent共享知识库架构.md) | 整体架构：跨项目知识共享为当前重点；检索、索引、提案为稳定范围，并行调度/黑板为暂缓的实验性目标设计 | frozen v1.6 |
 | [spec/02-Branch与Worktree与内嵌知识库.md](spec/02-Branch与Worktree与内嵌知识库.md) | 多分支与 working-ref 的目标设计；当前只服务主 index_ref，并行开发暂缓且未经完整测试 | frozen v1.3 |
-| [decisions/adr-003-向量模型与向量数据库选型.md](decisions/adr-003-向量模型与向量数据库选型.md) | 向量与向量库原理（空间、度量、HNSW/IVF-PQ、pre-filter）、文本/图片模型候选对比、LanceDB 选型依据与已知代价、容量估算与演进路线 | frozen v1.0 |
+| [decisions/adr-003-向量模型与向量数据库选型.md](decisions/adr-003-向量模型与向量数据库选型.md) | 向量与向量库原理（空间、度量、ANN 与 HNSW/IVF-PQ、pre-filter）、文本/图片模型候选对比、LanceDB 选型依据与已知代价、容量估算与演进路线；ColPali + OCR + RRF 作为最优方案仅作说明（需 GPU，暂不实施） | frozen v1.1 |
 | [guides/agent-mcp-配置.md](guides/agent-mcp-配置.md) | kb-gateway 以 HTTP MCP 常驻，Cursor / Trae / Codex / OpenCode / Claude Code 的 URL 接入、单 Agent 直连与调度 Agent + 子代理用法、排错清单 | active v1.1 |
 | [guides/kb-gateway-安装使用与打包发布指南.md](guides/kb-gateway-安装使用与打包发布指南.md) | kb-gateway 的二进制、wheel 与源码安装，首次配置、升级卸载、跨平台构建、GitHub Release 与 PyPI 发布边界 | active v1.1 |
 | [guides/t3code-使用指南.md](guides/t3code-使用指南.md) | T3 Code 定位与原理、记忆归属、安装、接入本项目知识库 MCP、调度工作流、跨环境 peer link、边界与排错 | active v1.0 |
