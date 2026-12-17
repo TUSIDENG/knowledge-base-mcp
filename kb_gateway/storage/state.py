@@ -47,7 +47,11 @@ class StateStore:
                 indexed_rev TEXT,
                 doc_count INTEGER DEFAULT 0,
                 chunk_count INTEGER DEFAULT 0,
-                vector_dim INTEGER
+                vector_dim INTEGER,
+                model_generation TEXT,
+                vision_generation TEXT,
+                image_dim INTEGER,
+                image_count INTEGER DEFAULT 0
             );
             CREATE TABLE IF NOT EXISTS docs (
                 kb_id TEXT NOT NULL,
@@ -88,6 +92,27 @@ class StateStore:
             );
             CREATE INDEX IF NOT EXISTS idx_chunks_rel_path ON chunks(kb_id, rel_path);
             CREATE INDEX IF NOT EXISTS idx_chunks_status ON chunks(kb_id, status);
+            CREATE TABLE IF NOT EXISTS image_docs (
+                kb_id TEXT NOT NULL,
+                image_hash TEXT NOT NULL,
+                rel_path TEXT NOT NULL,
+                abs_path TEXT NOT NULL,
+                mime TEXT NOT NULL DEFAULT '',
+                width INTEGER,
+                height INTEGER,
+                caption TEXT NOT NULL DEFAULT '',
+                doc_id TEXT NOT NULL,
+                path TEXT NOT NULL,
+                partition TEXT NOT NULL DEFAULT '',
+                git_ref TEXT NOT NULL DEFAULT '',
+                content_hash TEXT NOT NULL DEFAULT '',
+                vector_ready INTEGER NOT NULL DEFAULT 0,
+                vision_generation TEXT,
+                indexed_at TEXT NOT NULL,
+                PRIMARY KEY (kb_id, image_hash, doc_id)
+            );
+            CREATE INDEX IF NOT EXISTS idx_image_docs_doc ON image_docs(kb_id, doc_id);
+            CREATE INDEX IF NOT EXISTS idx_image_docs_hash ON image_docs(kb_id, image_hash);
             """
         )
         doc_columns = {row["name"] for row in self._conn.execute("PRAGMA table_info(docs)")}
@@ -95,6 +120,15 @@ class StateStore:
             self._conn.execute("ALTER TABLE docs ADD COLUMN vector_hash TEXT")
         if "vector_ready" not in doc_columns:
             self._conn.execute("ALTER TABLE docs ADD COLUMN vector_ready INTEGER NOT NULL DEFAULT 0")
+        state_columns = {row["name"] for row in self._conn.execute("PRAGMA table_info(kb_state)")}
+        for column, ddl in (
+            ("model_generation", "TEXT"),
+            ("vision_generation", "TEXT"),
+            ("image_dim", "INTEGER"),
+            ("image_count", "INTEGER NOT NULL DEFAULT 0"),
+        ):
+            if column not in state_columns:
+                self._conn.execute(f"ALTER TABLE kb_state ADD COLUMN {column} {ddl}")
         self._conn.commit()
 
     def docs(self, kb_id: str) -> dict[str, sqlite3.Row]:
@@ -231,20 +265,60 @@ class StateStore:
         return [dict(row) for row in rows]
 
     def set_kb_state(
-        self, kb_id: str, rev: str, doc_count: int, chunk_count: int, vector_dim: int | None
+        self,
+        kb_id: str,
+        rev: str,
+        doc_count: int,
+        chunk_count: int,
+        vector_dim: int | None,
+        model_generation: str | None = None,
+        vision_generation: str | None = None,
+        image_dim: int | None = None,
+        image_count: int = 0,
     ) -> None:
+        """写入知识库索引状态，含文本/视觉模型代次与图片统计。
+
+        Args:
+            kb_id: 知识库标识。
+            rev: 已索引的提交哈希或内容指纹。
+            doc_count: 文档总数。
+            chunk_count: 文本分块总数。
+            vector_dim: 文本向量维度；向量关闭时为 None。
+            model_generation: 当前文本向量代次；切换后需全量重建才会更新。
+            vision_generation: 当前视觉向量代次；未配置视觉模型时为 None。
+            image_dim: 图片向量维度；未配置或未就绪时为 None。
+            image_count: 已索引图片引用行数（含同图多文档引用）。
+        """
         self._conn.execute(
             """
-            INSERT INTO kb_state (kb_id, last_indexed, indexed_rev, doc_count, chunk_count, vector_dim)
-            VALUES (?, ?, ?, ?, ?, ?)
+            INSERT INTO kb_state (
+                kb_id, last_indexed, indexed_rev, doc_count, chunk_count, vector_dim,
+                model_generation, vision_generation, image_dim, image_count
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(kb_id) DO UPDATE SET
                 last_indexed = excluded.last_indexed,
                 indexed_rev = excluded.indexed_rev,
                 doc_count = excluded.doc_count,
                 chunk_count = excluded.chunk_count,
-                vector_dim = excluded.vector_dim
+                vector_dim = excluded.vector_dim,
+                model_generation = excluded.model_generation,
+                vision_generation = excluded.vision_generation,
+                image_dim = excluded.image_dim,
+                image_count = excluded.image_count
             """,
-            (kb_id, now_iso(), rev, doc_count, chunk_count, vector_dim),
+            (
+                kb_id,
+                now_iso(),
+                rev,
+                doc_count,
+                chunk_count,
+                vector_dim,
+                model_generation,
+                vision_generation,
+                image_dim,
+                image_count,
+            ),
         )
 
     def kb_state(self, kb_id: str) -> sqlite3.Row | None:
@@ -263,6 +337,106 @@ class StateStore:
             "SELECT DISTINCT partition FROM docs WHERE kb_id = ? ORDER BY partition", (kb_id,)
         ).fetchall()
         return [row["partition"] for row in rows if row["partition"]]
+
+    # ------------------------------------------------------------------
+    # 图片元数据：与图片向量表分离，用于去重、增量判断与状态统计
+    # ------------------------------------------------------------------
+
+    _IMAGE_COLUMNS = (
+        "kb_id",
+        "image_hash",
+        "rel_path",
+        "abs_path",
+        "mime",
+        "width",
+        "height",
+        "caption",
+        "doc_id",
+        "path",
+        "partition",
+        "git_ref",
+        "content_hash",
+        "vector_ready",
+        "vision_generation",
+        "indexed_at",
+    )
+
+    def replace_doc_images(self, kb_id: str, doc_id: str, images: list[dict]) -> None:
+        """整体替换一个文档引用的全部图片元数据，变化后不残留旧引用。
+
+        Args:
+            kb_id: 知识库标识。
+            doc_id: 引用图片的文档标识。
+            images: 图片字典列表，字段与 image_docs 表一致（不含 indexed_at）。
+        """
+        self._conn.execute("DELETE FROM image_docs WHERE kb_id = ? AND doc_id = ?", (kb_id, doc_id))
+        if not images:
+            return
+        placeholders = ", ".join("?" for _ in self._IMAGE_COLUMNS)
+        # 把 vector_ready 归一化为整型，indexed_at 写入当前时间，其余保持原值。
+        normalized: list[tuple] = []
+        for image in images:
+            row = []
+            for column in self._IMAGE_COLUMNS:
+                if column == "indexed_at":
+                    row.append(now_iso())
+                elif column == "vector_ready":
+                    row.append(int(bool(image.get(column, False))))
+                else:
+                    row.append(image.get(column, ""))
+            normalized.append(tuple(row))
+        self._conn.executemany(
+            f"INSERT INTO image_docs ({', '.join(self._IMAGE_COLUMNS)}) VALUES ({placeholders})",
+            normalized,
+        )
+
+    def delete_doc_images(self, kb_id: str, doc_ids: list[str]) -> None:
+        """按文档标识删除图片元数据，向量表的级联清理由调用方负责。"""
+        if not doc_ids:
+            return
+        self._conn.executemany(
+            "DELETE FROM image_docs WHERE kb_id = ? AND doc_id = ?",
+            [(kb_id, doc_id) for doc_id in doc_ids],
+        )
+
+    def drop_images(self, kb_id: str) -> None:
+        """清空单库全部图片元数据，用于视觉模型切换后的全量重建。"""
+        self._conn.execute("DELETE FROM image_docs WHERE kb_id = ?", (kb_id,))
+
+    def list_images(self, kb_id: str) -> list[dict]:
+        """返回单库全部图片元数据，供索引增量判断与状态展示。"""
+        rows = self._conn.execute("SELECT * FROM image_docs WHERE kb_id = ?", (kb_id,)).fetchall()
+        return [dict(row) for row in rows]
+
+    def images_for_doc(self, kb_id: str, doc_id: str) -> list[dict]:
+        """返回单个文档引用的图片元数据。"""
+        rows = self._conn.execute(
+            "SELECT * FROM image_docs WHERE kb_id = ? AND doc_id = ?", (kb_id, doc_id)
+        ).fetchall()
+        return [dict(row) for row in rows]
+
+    def image_hashes(self, kb_id: str) -> set[str]:
+        """返回单库已登记的图片哈希集合，用于二进制去重。"""
+        rows = self._conn.execute(
+            "SELECT DISTINCT image_hash FROM image_docs WHERE kb_id = ?", (kb_id,)
+        ).fetchall()
+        return {row["image_hash"] for row in rows}
+
+    def count_images(self, kb_id: str) -> int:
+        row = self._conn.execute(
+            "SELECT COUNT(*) AS count FROM image_docs WHERE kb_id = ?", (kb_id,)
+        ).fetchone()
+        return int(row["count"]) if row else 0
+
+    def images_vector_ready(self, kb_id: str) -> bool:
+        """判断单库图片向量是否全部就绪（无图片或未配置视觉时也视为就绪）。"""
+        row = self._conn.execute(
+            "SELECT COUNT(*) AS total, SUM(vector_ready) AS ready FROM image_docs WHERE kb_id = ?",
+            (kb_id,),
+        ).fetchone()
+        if not row or row["total"] == 0:
+            return True
+        return bool(row["ready"] == row["total"])
 
     def commit(self) -> None:
         self._conn.commit()

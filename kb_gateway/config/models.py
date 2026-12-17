@@ -16,7 +16,8 @@ Authority = Literal["contract", "frozen", "note", "draft"]
 class EmbeddingProfile(BaseModel):
     profile_id: str
     type: Literal["online", "local", "builtin"] = "online"
-    dim: int
+    modality: Literal["text", "vision", "ocr"] = "text"
+    dim: int = Field(ge=0)
     provider: str | None = None
     endpoint: str | None = None
     model: str | None = None
@@ -24,20 +25,95 @@ class EmbeddingProfile(BaseModel):
     revision: str | None = None
     batch_size: int = Field(default=16, ge=1, le=256)
 
+    @field_validator("provider", "endpoint", "model", "secret_ref", "revision", mode="before")
+    @classmethod
+    def _blank_to_none(cls, value: object) -> object:
+        """把表单提交的空字符串归一化为 None。
+
+        否则 `revision=""` 会被拼成 `/revision` 之类的无效地址，下载直接 404。
+        """
+        if isinstance(value, str):
+            return value.strip() or None
+        return value
+
     @model_validator(mode="after")
     def _check_fields(self) -> "EmbeddingProfile":
+        if self.type != "local" and self.modality != "text":
+            raise ValueError(f"profile {self.profile_id}: 只有 local 类型支持 vision/ocr 模态")
+        if self.modality == "ocr":
+            # OCR 只产出文本，不建向量，因此维度固定为 0。
+            if self.dim != 0:
+                raise ValueError(f"profile {self.profile_id}: ocr 模态不使用向量维度，dim 必须为 0")
+        elif self.dim < 1:
+            raise ValueError(f"profile {self.profile_id}: 文本/视觉 profile 的 dim 必须大于 0")
         if self.type == "online":
             if not self.endpoint or not self.model:
                 raise ValueError(f"profile {self.profile_id}: online 类型需要 endpoint 与 model")
             if not self.secret_ref:
                 raise ValueError(f"profile {self.profile_id}: online 类型需要 secret_ref（如 env:OPENAI_API_KEY）")
+            if not self.secret_ref.startswith(("env:", "file:", "prompt:")):
+                raise ValueError(f"profile {self.profile_id}: secret_ref 必须使用 env:/file:/prompt: 引用，不能保存原始密钥")
         if self.type == "local" and not self.model:
             raise ValueError(f"profile {self.profile_id}: local 类型需要 model")
+        if self.type == "local" and self.model:
+            normalized = self.model.replace("\\", "/")
+            if (
+                self.model.startswith(("~", "/", "\\"))
+                or Path(self.model).drive
+                or any(part == ".." for part in normalized.split("/"))
+            ):
+                raise ValueError(f"profile {self.profile_id}: local model 必须是模型 ID，不能是自定义路径")
         return self
+
+
+class ImageConfig(BaseModel):
+    """图片入库策略：关闭后不解析图片，仅作为普通文件忽略。"""
+
+    enabled: bool = True
+    max_size_mb: int = Field(default=10, ge=1)
+    max_edge: int = Field(default=2048, ge=64)
+    min_edge: int = Field(default=224, ge=16)
+    formats: list[str] = Field(default_factory=lambda: ["png", "jpg", "jpeg", "webp"])
+
+    @field_validator("formats")
+    @classmethod
+    def _normalize_formats(cls, value: list[str]) -> list[str]:
+        normalized = [str(item).lower().lstrip(".") for item in value if str(item).strip()]
+        return normalized or ["png", "jpg", "jpeg", "webp"]
+
+
+class DownloadConfig(BaseModel):
+    """本地模型下载设置：来源、镜像地址与代理，全局生效。"""
+
+    source: Literal["huggingface", "modelscope"] = "huggingface"
+    hf_endpoint: str | None = None
+    modelscope_endpoint: str | None = None
+    proxy: str | None = None
+
+    def normalized(self) -> "DownloadConfig":
+        """去掉空白并校验代理格式，避免把空串写进注册表。"""
+
+        def clean(value: str | None) -> str | None:
+            text = (value or "").strip()
+            return text or None
+
+        proxy = clean(self.proxy)
+        if proxy and "://" not in proxy:
+            proxy = f"http://{proxy}"
+        return DownloadConfig(
+            source=self.source,
+            hf_endpoint=clean(self.hf_endpoint),
+            modelscope_endpoint=clean(self.modelscope_endpoint),
+            proxy=proxy,
+        )
 
 
 class EmbeddingConfig(BaseModel):
     active_profile: str | None = None
+    vision_profile: str | None = None
+    ocr_profile: str | None = None
+    download: DownloadConfig = Field(default_factory=DownloadConfig)
+    image: ImageConfig = Field(default_factory=ImageConfig)
     profiles: list[EmbeddingProfile] = Field(default_factory=list)
 
     def active(self) -> EmbeddingProfile:
@@ -49,6 +125,24 @@ class EmbeddingConfig(BaseModel):
                     return profile
             raise ValueError(f"active_profile 不存在：{self.active_profile}")
         return self.profiles[0]
+
+    def vision(self) -> EmbeddingProfile | None:
+        """返回视觉向量 profile；未配置时返回 None，图片仅保留 caption 文本向量。"""
+        if not self.vision_profile:
+            return None
+        for profile in self.profiles:
+            if profile.profile_id == self.vision_profile:
+                return profile
+        raise ValueError(f"vision_profile 不存在：{self.vision_profile}")
+
+    def ocr(self) -> EmbeddingProfile | None:
+        """返回 OCR profile；未配置时返回 None，图片只保留 alt 文本。"""
+        if not self.ocr_profile:
+            return None
+        for profile in self.profiles:
+            if profile.profile_id == self.ocr_profile:
+                return profile
+        raise ValueError(f"ocr_profile 不存在：{self.ocr_profile}")
 
 
 class StorageConfig(BaseModel):
@@ -70,6 +164,12 @@ class StorageConfig(BaseModel):
             sqlite_path=expand(self.sqlite_path),
             model_cache_path=expand(self.model_cache_path),
         )
+
+    def cache_dir(self) -> Path:
+        """返回本地模型缓存目录；未显式配置时默认与 sqlite 同级的 models 目录。"""
+        if self.model_cache_path:
+            return Path(self.model_cache_path)
+        return Path(self.sqlite_path).parent / "models"
 
 
 class PrefixRule(BaseModel):

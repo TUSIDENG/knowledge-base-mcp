@@ -1,0 +1,95 @@
+<h2>本地模型库</h2>
+<p class="hint">文本模型用于文档向量，视觉模型用于架构图与中文提示词检索，OCR 模型把图片里的文字提取进文本索引。</p>
+<table>
+  <thead><tr><th>模型</th><th>用途</th><th>维度</th><th>状态</th><th>版本 / 大小</th><th>操作</th></tr></thead>
+  <tbody>
+    {% for m in local_models.installed %}
+    <tr>
+      <td>{{ m.model }}</td>
+      <td><span class="badge">{{ kind_label(m.kind) }}</span></td>
+      <td>{{ m.dim if m.kind != 'ocr' else '—' }}</td>
+      <td><span class="badge ready">已安装</span></td>
+      <td><small>{{ m.revision[:12] }}<br>{{ (m.size_bytes / 1048576) | round(1) }} MB</small></td>
+      <td class="actions">
+        <button data-model-open data-model="{{ m.model }}" data-revision="{{ m.revision }}">打开文件夹</button>
+        <button data-model-configure data-model="{{ m.model }}" data-kind="{{ m.kind }}" data-dim="{{ m.dim or 0 }}" data-revision="{{ m.revision }}">快速配置</button>
+      </td>
+    </tr>
+    {% endfor %}
+    {% for m in local_models.recommended if not m.installed %}
+    <tr>
+      <td>{{ m.model }}<br><small>{{ m.description }}</small></td>
+      <td><span class="badge">{{ kind_label(m.kind) }}</span></td>
+      <td>{{ m.dim if m.kind != 'ocr' else '—' }}</td>
+      <td><span class="badge">未下载</span></td>
+      <td><small>推荐模型</small></td>
+      <td><button data-model-configure data-model="{{ m.model }}" data-kind="{{ m.kind }}" data-dim="{{ m.dim }}" data-revision="">配置并下载</button></td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+
+<h2>模型配置</h2>
+<table>
+  <thead>
+    <tr><th>profile_id</th><th>类型 / 用途 / 维度</th><th>模型 / endpoint</th><th>活动</th><th>运行时与下载进度</th><th>操作</th></tr>
+  </thead>
+  <tbody>
+    {% for p in profiles %}
+    <tr>
+      <td>{{ p.profile_id }}</td>
+      <td>{{ p.type }} / {{ kind_label(p.modality) }} / {{ p.dim if p.modality != 'ocr' else '—' }}</td>
+      <td>
+        {{ p.model or '' }}
+        {% if p.endpoint %}<br><small>{{ p.endpoint }}</small>{% endif %}
+        {% if p.secret_ref %}<br><small>密钥：{{ p.secret_ref }}（{{ '已配置' if p.secret_configured else '未解析' }}）</small>{% endif %}
+      </td>
+      <td>
+        {% if p.is_active_text %}<span class="badge ready">文本</span>{% endif %}
+        {% if p.is_active_vision %}<span class="badge ready">视觉</span>{% endif %}
+        {% if p.is_active_ocr %}<span class="badge ready">OCR</span>{% endif %}
+      </td>
+      <td class="model-runtime-cell">
+        {% if p.runtime %}
+        <span class="badge {{ p.runtime.runtime_status }}">{{ p.runtime.runtime_status }}</span>
+        {% if p.type == 'local' %}
+        <div class="download-progress">
+          <progress max="100" value="{{ p.runtime.download_progress }}"></progress>
+          <strong>{{ p.runtime.download_progress }}%</strong>
+        </div>
+        {% if p.runtime.download_total_bytes %}
+        <small>{{ (p.runtime.download_bytes / 1048576) | round(1) }} / {{ (p.runtime.download_total_bytes / 1048576) | round(1) }} MB</small>
+        {% elif p.runtime.runtime_status == 'starting' %}
+        <small>正在安装依赖或获取文件清单…</small>
+        {% endif %}
+        {% if p.runtime.download_speed and p.runtime.runtime_status == 'starting' %}
+        <br><small>{{ (p.runtime.download_speed / 1048576) | round(2) }} MB/s
+          {% if p.runtime.download_eta_seconds %} · 剩余约 {{ (p.runtime.download_eta_seconds / 60) | round(1) }} 分钟{% endif %}
+        </small>
+        {% endif %}
+        {% endif %}
+        {% if p.runtime.last_error %}<br><small class="error">{{ p.runtime.last_error }}</small>{% endif %}
+        {% else %}
+        <span class="badge">stopped</span>
+        {% endif %}
+      </td>
+      <td class="actions">
+        <button data-model-edit="{{ p.profile_id }}">编辑</button>
+        {% if p.type == 'online' %}<button data-model-post="/api/models/{{ p.profile_id }}/test">测试</button>{% endif %}
+        {% if p.type == 'local' %}
+        <button data-model-post="/api/models/{{ p.profile_id }}/download">下载</button>
+        <button data-model-post="/api/models/{{ p.profile_id }}/start">启动</button>
+        <button data-model-post="/api/models/{{ p.profile_id }}/stop">停止</button>
+        {% if p.installed_model %}
+        <button data-model-open data-model="{{ p.installed_model.model }}" data-revision="{{ p.installed_model.revision }}">打开文件夹</button>
+        {% endif %}
+        {% endif %}
+        <button data-model-post="/api/models/{{ p.profile_id }}/activate" data-body='{"kind":"{{ p.modality }}"}'>设为{{ kind_label(p.modality) }}</button>
+        <button data-model-delete="/api/models/{{ p.profile_id }}">删除</button>
+      </td>
+    </tr>
+    {% else %}
+    <tr><td colspan="6" class="empty">暂无模型配置，请点击右上角“新增模型配置”。</td></tr>
+    {% endfor %}
+  </tbody>
+</table>

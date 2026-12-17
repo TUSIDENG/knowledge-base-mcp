@@ -1,0 +1,106 @@
+{% extends "base.html" %}
+{% block title %}模型配置 · 知识库网关{% endblock %}
+{% block content %}
+<div class="toolbar">
+  <div>
+    <h1>模型配置</h1>
+    <p class="hint">
+      文本、视觉与 OCR 模型分别配置与下载；下载时会自动安装运行库依赖。切换活动模型会触发受影响知识库的重建。
+    </p>
+  </div>
+  <button type="button" class="primary" id="model-add">新增模型配置</button>
+</div>
+
+<div class="model-download-bar">
+  <strong>下载设置</strong>
+  <form id="model-settings-form" class="model-settings">
+    <label>下载来源
+      <select name="source">
+        <option value="huggingface" {{ 'selected' if download.source == 'huggingface' else '' }}>HuggingFace（含镜像）</option>
+        <option value="modelscope" {{ 'selected' if download.source == 'modelscope' else '' }}>ModelScope（国内推荐）</option>
+      </select>
+    </label>
+    <label>HuggingFace 镜像地址
+      <input name="hf_endpoint" value="{{ download.hf_endpoint or '' }}" placeholder="如 https://hf-mirror.com，留空为官方">
+    </label>
+    <label>ModelScope 地址
+      <input name="modelscope_endpoint" value="{{ download.modelscope_endpoint or '' }}" placeholder="留空为 https://www.modelscope.cn">
+    </label>
+    <label>下载代理
+      <input name="proxy" value="{{ download.proxy or '' }}" placeholder="如 http://127.0.0.1:7890，留空直连">
+    </label>
+    <button type="submit" class="primary">保存下载设置</button>
+  </form>
+  <small class="hint">下载本地模型时会自动安装运行库依赖；代理同时用于 HuggingFace 与 ModelScope。</small>
+</div>
+
+<div id="model-table" hx-get="/partials/models" hx-trigger="load, every 2s" hx-swap="innerHTML">
+  <p class="hint">加载中…</p>
+</div>
+
+<dialog id="model-dialog" aria-labelledby="model-dialog-title">
+  <div class="dialog-head">
+    <strong id="model-dialog-title">新增模型配置</strong>
+    <button type="button" id="model-dialog-close">关闭</button>
+  </div>
+  <div id="model-dialog-body">
+    <form id="model-create-form" class="kb-form">
+      <div class="grid">
+        <label>配置标识 profile_id
+          <input name="profile_id" required placeholder="如 local-bge-m3">
+        </label>
+        <label>类型
+          <select name="type" id="model-type">
+            <option value="online">线上（OpenAI 兼容）</option>
+            <option value="local">本地（自动安装运行库）</option>
+            <option value="builtin">内置占位（仅冒烟）</option>
+          </select>
+        </label>
+        <label id="model-modality-field" hidden>用途
+          <select name="modality" id="model-modality">
+            <option value="text">文本向量</option>
+            <option value="vision">视觉向量（图片与中文提示词）</option>
+            <option value="ocr">OCR（提取图片文字）</option>
+          </select>
+        </label>
+        <label id="model-dim-field">向量维度 dim
+          <input name="dim" type="number" min="0" required placeholder="如 1024">
+        </label>
+        <label class="wide" id="local-model-picker" hidden>选择本地模型
+          <select id="local-model-select">
+            <option value="">正在读取模型列表…</option>
+          </select>
+          <small class="hint">已安装模型可直接选择；推荐模型会自动回填参数，保存后下载即可。</small>
+        </label>
+        <label class="wide">模型 ID
+          <input name="model" id="model-name" placeholder="线上模型名或 HuggingFace / ModelScope 模型 ID">
+        </label>
+        <label id="model-revision-field" hidden>revision
+          <input name="revision" placeholder="留空使用最新版，或填写提交哈希">
+        </label>
+        <label class="online-field">provider
+          <input name="provider" placeholder="如 openai">
+        </label>
+        <label class="online-field wide">endpoint
+          <input name="endpoint" placeholder="如 https://api.openai.com/v1">
+        </label>
+        <label class="online-field wide">secret_ref
+          <input name="secret_ref" placeholder="如 env:OPENAI_API_KEY，不保存原始密钥">
+        </label>
+        <label>批大小 batch_size
+          <input name="batch_size" type="number" min="1" max="256" value="16">
+        </label>
+      </div>
+      <label class="check" id="model-autostart-field" hidden>
+        <input type="checkbox" name="autostart">
+        保存后立即下载（自动安装运行库并显示真实进度）
+      </label>
+      <p id="model-form-error" class="error" role="alert"></p>
+      <div class="actions">
+        <button type="submit" class="primary">保存配置</button>
+        <button type="button" id="model-dialog-cancel">取消</button>
+      </div>
+    </form>
+  </div>
+</dialog>
+{% endblock %}

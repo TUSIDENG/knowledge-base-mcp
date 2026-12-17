@@ -111,6 +111,9 @@ class AutomationStore:
                 );
                 """
             )
+            columns = {row["name"] for row in conn.execute("PRAGMA table_info(automation_jobs)")}
+            if "job_type" not in columns:
+                conn.execute("ALTER TABLE automation_jobs ADD COLUMN job_type TEXT NOT NULL DEFAULT 'reindex'")
 
     @staticmethod
     def _ensure_state(conn: sqlite3.Connection, kb_id: str, ref: str, now: str) -> None:
@@ -274,6 +277,52 @@ class AutomationStore:
             )
             return _job_dict(conn.execute("SELECT * FROM automation_jobs WHERE job_id = ?", (job_id,)).fetchone())
 
+    def enqueue_model(
+        self,
+        job_type: str,
+        ref: str,
+        source: str = "web",
+        max_attempts: int = 2,
+    ) -> dict[str, Any]:
+        """入队模型运行时任务（安装 / 下载），按类型与 ref 去重。
+
+        Args:
+            job_type: 任务类型，如 runtime_install、model_download。
+            ref: 对 model_download 为 profile_id；对 runtime_install 固定为空串。
+            source: 触发来源。
+            max_attempts: 最大尝试次数。
+
+        Returns:
+            已创建或去重命中的任务。
+        """
+        now = time.time()
+        stamp = now_iso()
+        dedupe_key = f"{job_type}:{ref}"
+        with self._connection(write=True) as conn:
+            active = conn.execute(
+                """
+                SELECT * FROM automation_jobs
+                WHERE dedupe_key = ? AND status IN ('queued', 'running', 'retry_wait')
+                ORDER BY created_at LIMIT 1
+                """,
+                (dedupe_key,),
+            ).fetchone()
+            if active:
+                job = _job_dict(active)
+                job["deduplicated"] = True
+                return job
+            job_id = uuid.uuid4().hex
+            conn.execute(
+                """
+                INSERT INTO automation_jobs (
+                    job_id, kb_id, ref, full, job_type, source, status, max_attempts,
+                    next_retry_at, dedupe_key, created_at, updated_at
+                ) VALUES (?, ?, ?, 0, ?, ?, 'queued', ?, ?, ?, ?, ?)
+                """,
+                (job_id, "", ref, job_type, source, max_attempts, now, dedupe_key, stamp, stamp),
+            )
+            return _job_dict(conn.execute("SELECT * FROM automation_jobs WHERE job_id = ?", (job_id,)).fetchone())
+
     def list_jobs(
         self,
         kb_id: str | None = None,
@@ -376,7 +425,7 @@ class AutomationStore:
                 """
                 SELECT * FROM automation_jobs
                 WHERE status IN ('queued', 'retry_wait') AND next_retry_at <= ?
-                ORDER BY created_at LIMIT 1
+                ORDER BY next_retry_at, created_at, job_id LIMIT 1
                 """,
                 (now,),
             ).fetchone()

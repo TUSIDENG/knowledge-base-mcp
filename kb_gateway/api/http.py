@@ -25,6 +25,14 @@ def web_root() -> Path:
 
 templates = Jinja2Templates(directory=str(web_root() / "templates"))
 
+
+def kind_label(kind: str) -> str:
+    """把模型用途标识转成页面展示名。"""
+    return {"text": "文本", "vision": "视觉", "ocr": "OCR"}.get(kind, kind)
+
+
+templates.env.globals["kind_label"] = kind_label
+
 # Web 表单允许修改的注册表字段；hooks 与 gateway_url 仍只走 CLI/MCP。
 _KB_FIELDS = (
     "repo",
@@ -617,6 +625,205 @@ def _render_proposal_error(request: Request, exc: Exception) -> Response:
     data["can_review"] = data["proposal"]["status"] == "pending"
     data["error"] = str(exc).strip("'\"")
     return _render(request, "_proposal_detail.html", data)
+
+
+# ---------------------------------------------------------------------------
+# 向量模型管理
+# ---------------------------------------------------------------------------
+
+
+def _model_manager():
+    """构造模型管理器，默认使用当前注册表路径。"""
+    from ..models.manager import ModelManager
+
+    return ModelManager()
+
+
+@mcp.custom_route("/models", methods=["GET"])
+async def page_models(request: Request) -> Response:
+    """模型配置页；下载设置随页面静态渲染，避免被轮询片段覆盖输入。"""
+    try:
+        download = _model_manager().download_settings()
+    except (KeyError, ValueError, FileNotFoundError, RuntimeError):
+        download = {}
+    return _render(request, "models.html", {"active": "models", "download": download})
+
+
+@mcp.custom_route("/partials/models", methods=["GET"])
+async def partial_models(request: Request) -> Response:
+    """返回模型表格片段，供 HTMX 轮询刷新。"""
+    try:
+        data = _model_manager().list_profiles()
+        return _render(request, "_model_table.html", data)
+    except (KeyError, ValueError, FileNotFoundError, RuntimeError) as exc:
+        return _fragment_error(exc)
+
+
+@mcp.custom_route("/api/models", methods=["GET"])
+async def api_models_list(request: Request) -> Response:
+    """列出全部 profile 及运行时状态。"""
+    try:
+        return JSONResponse(_model_manager().list_profiles())
+    except (KeyError, ValueError, FileNotFoundError, RuntimeError) as exc:
+        return _api_error(exc)
+
+
+@mcp.custom_route("/api/models", methods=["POST"])
+async def api_models_create(request: Request) -> Response:
+    """新增 profile。"""
+    try:
+        payload = await _json_object(request)
+        profile = _model_manager().upsert_profile(payload)
+        return JSONResponse(profile, status_code=201)
+    except (KeyError, ValueError, FileNotFoundError, RuntimeError) as exc:
+        return _api_error(exc)
+
+
+@mcp.custom_route("/api/models/runtime", methods=["GET"])
+async def api_models_runtime(request: Request) -> Response:
+    """返回 local-models 全局安装状态。"""
+    try:
+        return JSONResponse(_model_manager().install_status())
+    except (KeyError, ValueError, FileNotFoundError, RuntimeError) as exc:
+        return _api_error(exc)
+
+
+@mcp.custom_route("/api/models/install", methods=["POST"])
+async def api_models_install(request: Request) -> Response:
+    """入队 local-models 安装并唤醒 worker。"""
+    try:
+        result = _model_manager().enqueue_install()
+        automation.wake()
+        return JSONResponse(result)
+    except (KeyError, ValueError, FileNotFoundError, RuntimeError) as exc:
+        return _api_error(exc)
+
+
+@mcp.custom_route("/api/models/inventory", methods=["GET"])
+async def api_models_inventory(request: Request) -> Response:
+    """返回已安装和推荐的本地文本/视觉模型，供配置弹窗选择。"""
+    try:
+        return JSONResponse(_model_manager().list_profiles()["local_models"])
+    except (KeyError, ValueError, FileNotFoundError, RuntimeError) as exc:
+        return _api_error(exc)
+
+
+@mcp.custom_route("/api/models/settings", methods=["GET"])
+async def api_models_settings_get(request: Request) -> Response:
+    """返回全局下载设置。"""
+    try:
+        return JSONResponse(_model_manager().download_settings())
+    except (KeyError, ValueError, FileNotFoundError, RuntimeError) as exc:
+        return _api_error(exc)
+
+
+@mcp.custom_route("/api/models/settings", methods=["POST"])
+async def api_models_settings_save(request: Request) -> Response:
+    """保存下载来源、镜像地址与 HuggingFace 代理。"""
+    try:
+        payload = await _json_object(request)
+        return JSONResponse(_model_manager().save_download_settings(payload))
+    except (KeyError, ValueError, FileNotFoundError, RuntimeError) as exc:
+        return _api_error(exc)
+
+
+@mcp.custom_route("/api/models/open-folder", methods=["POST"])
+async def api_models_open_folder(request: Request) -> Response:
+    """用系统文件管理器打开已安装模型的缓存快照目录。"""
+    try:
+        payload = await _json_object(request)
+        result = _model_manager().open_installed_model(
+            str(payload.get("model") or ""), payload.get("revision") or None
+        )
+        return JSONResponse(result)
+    except (KeyError, ValueError, FileNotFoundError, RuntimeError) as exc:
+        return _api_error(exc)
+
+
+@mcp.custom_route("/api/models/{profile_id}", methods=["GET"])
+async def api_model_get(request: Request) -> Response:
+    """读取单个 profile。"""
+    try:
+        return JSONResponse(_model_manager().get_profile(request.path_params["profile_id"]))
+    except (KeyError, ValueError, FileNotFoundError, RuntimeError) as exc:
+        return _api_error(exc)
+
+
+@mcp.custom_route("/api/models/{profile_id}", methods=["PATCH"])
+async def api_model_update(request: Request) -> Response:
+    """更新 profile（按 profile_id 覆盖）。"""
+    try:
+        payload = await _json_object(request)
+        manager = _model_manager()
+        profile_id = request.path_params["profile_id"]
+        current = manager.get_profile(profile_id)
+        current.update(payload)
+        current["profile_id"] = profile_id
+        return JSONResponse(manager.upsert_profile(current))
+    except (KeyError, ValueError, FileNotFoundError, RuntimeError) as exc:
+        return _api_error(exc)
+
+
+@mcp.custom_route("/api/models/{profile_id}", methods=["DELETE"])
+async def api_model_delete(request: Request) -> Response:
+    """删除 profile（活动 profile 拒绝）。"""
+    try:
+        _model_manager().delete_profile(request.path_params["profile_id"])
+        return JSONResponse({"deleted": True})
+    except (KeyError, ValueError, FileNotFoundError, RuntimeError) as exc:
+        return _api_error(exc)
+
+
+@mcp.custom_route("/api/models/{profile_id}/test", methods=["POST"])
+async def api_model_test(request: Request) -> Response:
+    """探测线上 profile 连通性。"""
+    try:
+        return JSONResponse(_model_manager().test(request.path_params["profile_id"]))
+    except (KeyError, ValueError, FileNotFoundError, RuntimeError) as exc:
+        return _api_error(exc)
+
+
+@mcp.custom_route("/api/models/{profile_id}/activate", methods=["POST"])
+async def api_model_activate(request: Request) -> Response:
+    """切换文本或视觉活动 profile，代次变化自动入队全量重建。"""
+    try:
+        payload = await _json_object(request)
+        result = _model_manager().activate(request.path_params["profile_id"], payload.get("kind", "text"))
+        automation.wake()
+        return JSONResponse(result)
+    except (KeyError, ValueError, FileNotFoundError, RuntimeError) as exc:
+        return _api_error(exc)
+
+
+@mcp.custom_route("/api/models/{profile_id}/download", methods=["POST"])
+async def api_model_download(request: Request) -> Response:
+    """入队本地模型预加载/下载。"""
+    try:
+        result = _model_manager().enqueue_download(request.path_params["profile_id"])
+        automation.wake()
+        return JSONResponse(result)
+    except (KeyError, ValueError, FileNotFoundError, RuntimeError) as exc:
+        return _api_error(exc)
+
+
+@mcp.custom_route("/api/models/{profile_id}/start", methods=["POST"])
+async def api_model_start(request: Request) -> Response:
+    """启动本地模型（预热）或标记线上模型 running。"""
+    try:
+        result = _model_manager().start(request.path_params["profile_id"])
+        automation.wake()
+        return JSONResponse(result)
+    except (KeyError, ValueError, FileNotFoundError, RuntimeError) as exc:
+        return _api_error(exc)
+
+
+@mcp.custom_route("/api/models/{profile_id}/stop", methods=["POST"])
+async def api_model_stop(request: Request) -> Response:
+    """停止本地模型并清空 embedder 缓存。"""
+    try:
+        return JSONResponse(_model_manager().stop(request.path_params["profile_id"]))
+    except (KeyError, ValueError, FileNotFoundError, RuntimeError) as exc:
+        return _api_error(exc)
 
 
 @mcp.custom_route("/static/{path:path}", methods=["GET"])

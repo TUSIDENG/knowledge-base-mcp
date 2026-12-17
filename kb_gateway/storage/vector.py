@@ -81,3 +81,73 @@ class VectorStore:
         if where:
             query = query.where(where, prefilter=True)
         return query.limit(limit).to_list()
+
+
+_IMAGE_FIELDS: list[tuple[str, pa.DataType]] = [
+    ("kb_id", pa.string()),
+    ("image_hash", pa.string()),
+    ("doc_id", pa.string()),
+    ("path", pa.string()),
+    ("rel_path", pa.string()),
+    ("abs_path", pa.string()),
+    ("caption", pa.string()),
+    ("mime", pa.string()),
+    ("partition", pa.string()),
+    ("git_ref", pa.string()),
+    ("vision_generation", pa.string()),
+]
+
+
+class ImageVectorStore:
+    """图片向量独立分表，与文本表维度、重建生命周期完全隔离。"""
+
+    def __init__(self, path: str, kb_id: str, dim: int):
+        """打开指定知识库的图片表，维度由视觉 profile 独立决定。"""
+        Path(path).mkdir(parents=True, exist_ok=True)
+        self._db = lancedb.connect(path)
+        self._name = f"kb_{kb_id.replace('-', '_')}__img"
+        self.dim = dim
+        self._table = self._open_or_create(overwrite=False)
+
+    def _names(self) -> list[str]:
+        """读取 LanceDB 表名并屏蔽上游弃用警告。"""
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", DeprecationWarning)
+            return list(self._db.table_names())
+
+    def _schema(self) -> pa.Schema:
+        """生成图片元数据与固定维度向量的 Arrow schema。"""
+        return pa.schema([*_IMAGE_FIELDS, ("vector", pa.list_(pa.float32(), self.dim))])
+
+    def _open_or_create(self, overwrite: bool):
+        """打开图片表，或按当前 schema 创建/覆盖。"""
+        if overwrite or self._name not in self._names():
+            return self._db.create_table(self._name, schema=self._schema(), mode="overwrite")
+        return self._db.open_table(self._name)
+
+    def reset(self) -> None:
+        """清空并按当前视觉维度重建图片表，不影响文本向量表。"""
+        self._table = self._open_or_create(overwrite=True)
+
+    def upsert_doc(self, rows: list[dict]) -> None:
+        """整体替换一个文档的图片向量行。"""
+        if not rows:
+            return
+        doc_id = rows[0]["doc_id"].replace("'", "")
+        self._table.delete(f"doc_id = '{doc_id}'")
+        self._table.add(rows)
+
+    def delete_docs(self, doc_ids: list[str]) -> None:
+        """删除指定文档引用的全部图片向量。"""
+        if not doc_ids:
+            return
+        joined = "', '".join(doc_id.replace("'", "") for doc_id in doc_ids)
+        self._table.delete(f"doc_id IN ('{joined}')")
+
+    def count(self) -> int:
+        """返回图片引用向量行数。"""
+        return self._table.count_rows()
+
+    def search(self, vector: list[float], limit: int) -> list[dict]:
+        """按余弦距离召回图片，调用方依据引用文档做权限与目录过滤。"""
+        return self._table.search(vector).metric("cosine").limit(limit).to_list()

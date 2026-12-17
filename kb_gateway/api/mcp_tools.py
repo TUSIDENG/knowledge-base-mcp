@@ -123,9 +123,12 @@ def kb_search(
     top_k: int = 8,
     mode: str = "hybrid",
     ref: str | None = None,
+    modalities: list[str] | None = None,
 ) -> dict[str, Any]:
-    """在单个知识库内混合检索；当前只服务主 index_ref，其他 ref 会明确拒绝。"""
-    return _run(lambda ctx: tool.kb_search(ctx, kb_id, query, prefixes, filters, top_k, mode, ref))
+    """在单个知识库内混合检索；modalities 可加入 image 检索架构图等图片。"""
+    return _run(
+        lambda ctx: tool.kb_search(ctx, kb_id, query, prefixes, filters, top_k, mode, ref, modalities)
+    )
 
 
 @mcp.tool()

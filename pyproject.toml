@@ -14,9 +14,13 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-# 仅在运行本地向量模型时安装；基础安装与纯线上模式不含机器学习依赖
+# 仅在运行本地向量/OCR 模型时安装；基础安装与纯线上模式不含机器学习依赖
+# 文本模型依赖 sentence-transformers；视觉模型依赖 transformers 与 Pillow；OCR 依赖 rapidocr
 local-models = [
     "sentence-transformers>=3.0.0",
+    "transformers>=4.40.0",
+    "pillow>=10.0.0",
+    "rapidocr-onnxruntime>=1.4.0",
 ]
 
 [project.scripts]

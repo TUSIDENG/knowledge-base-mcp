@@ -2,8 +2,10 @@
 
 from .models import (
     Authority,
+    DownloadConfig,
     EmbeddingConfig,
     EmbeddingProfile,
+    ImageConfig,
     IndexMode,
     KnowledgeBase,
     PrefixRule,
@@ -23,8 +25,10 @@ from .registry import (
 __all__ = [
     "Authority",
     "DEFAULT_REGISTRY",
+    "DownloadConfig",
     "EmbeddingConfig",
     "EmbeddingProfile",
+    "ImageConfig",
     "IndexMode",
     "KnowledgeBase",
     "PrefixRule",

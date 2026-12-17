@@ -16,7 +16,7 @@ from starlette.testclient import TestClient
 from kb_gateway import cli, tool
 from kb_gateway.config import load_registry
 from kb_gateway.api import mcp
-from kb_gateway.services.automation import AutomationService
+from kb_gateway.services.automation import AutomationService, _filesystem_snapshot
 from kb_gateway.services.indexing import IndexReport
 from kb_gateway.services.search import search
 from kb_gateway.storage.jobs import AutomationStore
@@ -119,6 +119,17 @@ def context_factory(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         return load_registry(config), repo, config
 
     return create
+
+
+def test_filesystem_snapshot_tracks_image_changes(context_factory) -> None:
+    """图片不在 Markdown include 中，但其二进制变化仍应触发对账入队。"""
+    ctx, repo, _ = context_factory()
+    before, _ = _filesystem_snapshot(ctx, ctx.kb("demo"))
+    assets = repo / "knowledge" / "assets"
+    assets.mkdir()
+    (assets / "arch.png").write_bytes(b"first")
+    after, hashes = _filesystem_snapshot(ctx, ctx.kb("demo"))
+    assert after != before and "knowledge/assets/arch.png" in hashes
 
 
 def test_queue_dedupes_and_updates_unstarted_job(tmp_path: Path) -> None:

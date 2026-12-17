@@ -133,3 +133,80 @@ def build_embedder(profile: EmbeddingProfile, model_cache_path: str = "") -> Emb
     if profile.type == "online":
         return OpenAICompatibleEmbedder(profile, _secret(profile.secret_ref or ""))
     return LocalEmbedder(profile, model_cache_path)
+
+
+# ---------------------------------------------------------------------------
+# 视觉向量（图片）：CLIP 双塔，文本塔与图像塔共享向量空间
+# ---------------------------------------------------------------------------
+
+
+class VisionEmbedder(Protocol):
+    """图片向量编码器协议：图像与文本分别编码到同一向量空间。"""
+
+    dim: int
+
+    def encode_images(self, images: list[bytes]) -> list[list[float]]:
+        """把图片二进制列表编码为向量。"""
+
+    def encode_text(self, texts: list[str]) -> list[list[float]]:
+        """把文本列表编码为向量（图片检索时对查询文本编码）。"""
+
+
+class LocalVisionEmbedder:
+    """基于 HuggingFace CLIP 类模型的本地视觉编码器，依赖延迟导入。"""
+
+    def __init__(self, profile: EmbeddingProfile, cache_dir: str | Path) -> None:
+        from transformers import AutoModel, AutoProcessor
+
+        kwargs = {"cache_dir": str(cache_dir)}
+        if profile.revision:
+            kwargs["revision"] = profile.revision
+        self._processor = AutoProcessor.from_pretrained(profile.model, **kwargs)
+        self._model = AutoModel.from_pretrained(profile.model, **kwargs)
+        self._model.eval()
+        self.dim = profile.dim
+
+    def _to_vectors(self, features) -> list[list[float]]:
+        """转换模型输出并校验维度，避免错误配置写入图片表。"""
+        vectors = [[float(value) for value in vector] for vector in features.cpu().numpy().tolist()]
+        for vector in vectors:
+            if len(vector) != self.dim:
+                raise ValueError(f"视觉模型维度不匹配：profile.dim={self.dim}，模型输出 {len(vector)}")
+        return vectors
+
+    def encode_images(self, images: list[bytes]) -> list[list[float]]:
+        import io
+
+        import torch
+        from PIL import Image
+
+        loaded = [Image.open(io.BytesIO(data)).convert("RGB") for data in images]
+        inputs = self._processor(images=loaded, return_tensors="pt")
+        with torch.no_grad():
+            features = self._model.get_image_features(**inputs)
+        return self._to_vectors(features)
+
+    def encode_text(self, texts: list[str]) -> list[list[float]]:
+        import torch
+
+        inputs = self._processor(text=texts, return_tensors="pt", padding=True, truncation=True)
+        with torch.no_grad():
+            features = self._model.get_text_features(**inputs)
+        return self._to_vectors(features)
+
+
+def build_vision_embedder(
+    profile: EmbeddingProfile | None, cache_dir: str | Path
+) -> VisionEmbedder | None:
+    """构造视觉向量编码器；未配置视觉 profile 或类型不支持时返回 None。
+
+    Args:
+        profile: vision_profile 指向的 profile；None 表示未启用图片向量。
+        cache_dir: 模型缓存目录。
+
+    Returns:
+        视觉编码器；本地依赖缺失时抛出 ImportError，由调用方降级为仅 caption。
+    """
+    if profile is None or profile.type != "local":
+        return None
+    return LocalVisionEmbedder(profile, cache_dir)

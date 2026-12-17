@@ -214,12 +214,14 @@ embedding:
       batch_size: 16
     - profile_id: local-bge-m3
       type: local                      # 首次启动时才安装 local-models extra
+      modality: text
       model: BAAI/bge-m3
       revision: main                   # 实际使用应固定为 commit SHA
       dim: 1024
       batch_size: 16
     - profile_id: clip-zh              # 图片向量专用，与文本 profile 相互独立
       type: local
+      modality: vision
       model: OFA-Sys/chinese-clip-vit-base-patch16
       revision: main
       dim: 512                         # 落在独立的图片表，不与文本维度混用
@@ -1114,7 +1116,7 @@ uv sync --extra local-models
 | **P2 双形态与队列** | embedded 库 + git hook + watcher + 定时对账 + SQLite 持久化队列 + Web 索引状态 | 1~2 天 | 提交后 30 秒内入队可检索；重复事件幂等；hook 缺失可收敛；重启任务恢复 |
 | **P3 共享写与 Web** | proposal + base_version + 审计 + Web 知识库配置/提案 diff 审查 | 2 天 | 并发提案后者标 stale；Web 可新增配置知识库且不能批准 stale 提案 |
 | **P4 调度与薄层** | 现成 Agent 作调度器（OpenCode / Claude Code 原生 subagent）+ worktree 分配 + 黑板 + 产物合并 | 2~3 天 | 调度 Agent 自行拆解并派发子代理，各自在独立 worktree 工作，产物可合并、黑板数据正确传递 |
-| **P5 模型与闭环增强** | Web 线上/本地模型管理、按需 local-models、模型代次切换 + 产出归档/ADR/图片向量（架构图 / ER 图，双塔模型） | 2 天 | 基础安装无 ML 依赖；本地安装下载运行可观测；模型切换不混维度；文本与图片可分别重建；知识流转闭环可运行 |
+| **P5（已实现）** | Web 线上/本地模型管理、按需 local-models、模型代次切换 + 产出归档/ADR/图片向量（架构图 / ER 图，双塔模型） | 2 天 | 基础安装无 ML 依赖；本地安装下载运行可观测；模型切换不混维度；文本与图片可分别重建；知识流转闭环可运行 |
 
 **建议严格按 P0→P5 推进，每个阶段结束你都应该能实际用起来。** 不要一次把 P4 的编排写完再回头调检索——检索质量不到位时，并行 Worker 只会更快地产出错误代码。
 
@@ -1171,7 +1173,7 @@ uv sync --extra local-models
 | 知识库 | 新增、编辑、启停、校验路径与授权、设置 `vector_enabled`、触发全量/增量重建 | `GET/POST /api/kbs`、`GET/PATCH /api/kbs/{kb_id}`、`POST /api/kbs/{kb_id}/reindex` |
 | 索引状态 | 展示 `observed_rev/indexed_rev`、向量块数/维度、dirty/待提交、队列进度、模型代次、最后错误；重试失败任务 | `GET /api/kbs/{kb_id}/index-status`、`GET /api/jobs`、`POST /api/jobs/{job_id}/retry` |
 | 提案审查 | 查看 diff、提交者、理由、base_version 和审计；批准/拒绝，禁止批准 stale | `GET /api/proposals`、`GET /api/proposals/{id}`、`POST /api/proposals/{id}/approve|reject` |
-| 向量模型 | 新增/编辑配置、线上连接测试、切换活动配置、本地安装/下载/启动/停止与进度 | `/api/models`、`/api/models/{id}/test|activate|install|download|start|stop` |
+| 模型配置 | 弹窗新增/编辑配置、已安装模型选择、线上连接测试、活动切换、本地下载/启动/停止与真实字节进度、全局下载设置 | `/api/models`、`/api/models/inventory`、`/api/models/settings`、`/api/models/{id}/test|activate|download|start|stop`、`/api/models/install` |
 
 知识库新增和配置修改先校验 `kb_id` 唯一性、真实路径、Git 仓库边界和目录权限，再原子更新 registry 并记录审计。关闭向量不会删除文档和 BM25；模型、索引及提案操作全部复用第 9 章的持久化任务与状态，不通过 UI 同步阻塞执行。
 
@@ -1180,8 +1182,13 @@ uv sync --extra local-models
 模型配置支持多个 profile，但 `embedding.active_profile` 同时只有一个，所有启用向量的库共用该活动配置，避免同一检索链路混入不同模型或维度。
 
 - **线上模型**：填写 provider、endpoint、model、dim、batch_size 和 API key。密钥保存为 `secret_ref`，读取接口只返回 `configured: true` 等脱敏状态；连接测试不会触发任何本地机器学习依赖安装。
-- **本地模型**：填写受支持的模型 ID、固定 revision 和运行时参数。模型文件只能下载到 `storage.model_cache_path` 内由服务生成的目录，拒绝自定义越界路径与目录穿越；记录下载进度、校验结果、runtime 状态和错误。
-- **状态展示**：运行时安装、模型下载、模型运行是三个独立状态。Web 分别展示 `installing/installed/failed`、下载百分比与 `stopped/starting/running/unhealthy`，失败可重试，切换模型后按第 9 章重建索引代次。
+- **本地模型**：通过弹窗填写受支持的模型 ID、固定 revision 和运行时参数；切换到本地类型后可从已安装/推荐清单选择，自动回填 `model/dim/revision/modality`。模型文件只能下载到 `storage.model_cache_path` 内由服务生成的目录，拒绝自定义越界路径与目录穿越。
+- **模型清单**：`GET /api/models/inventory` 扫描模型缓存，只有存在权重文件的快照才列为已安装；若失败下载留下较新的空快照，选择最新的完整快照而不是直接判为未安装。按 `modality=text|vision|ocr` 区分文本、视觉与 OCR 模型，并提供 `BAAI/bge-m3`、`OFA-Sys/chinese-clip-vit-base-patch16` 与 OCR 三个默认推荐项。OCR 仓库名随下载源切换（HuggingFace `SWHL/RapidOCR`、ModelScope `RapidAI/RapidOCR`），且只下载中文 PP-OCRv4 运行子集，避免拉取 torch/paddle/mnn 全量权重。页面不再单列“本地运行库”区，运行库依赖在下载模型时自动安装。
+- **模型目录**：页面与 `POST /api/models/open-folder` 可调用系统文件管理器打开已安装模型的快照目录。后端只接受清单中已扫描到的模型和 revision，并校验目标仍位于 `storage.model_cache_path` 内，不接受任意本机路径。
+- **revision 归一化**：表单提交的空字符串在模型校验时归一化为 `None`，避免 `snapshot_download(revision="")` 拼出 `/revision` 之类的无效地址而 404。
+- **下载来源**：`embedding.download` 支持 `source: huggingface|modelscope`、`hf_endpoint`、`modelscope_endpoint` 与 `proxy`。HuggingFace 通过 `snapshot_download` 的文件级进度聚合字节；ModelScope 通过公开文件接口逐文件流式下载，两种来源落到同一缓存结构，进度口径一致。代理以临时环境变量方式注入，下载结束即恢复，不污染进程环境。
+- **OCR**：`ocr_profile` 与文本、视觉 profile 并列，`modality=ocr` 且 `dim=0`。启用后索引会对架构图、ER 图与截图做文字提取，把结果并入图片 caption 与图片分块，使图内文字可被关键词与文本向量召回；RapidOCR 依赖或模型缺失时记录一次降级原因，不影响其他模态。切换 OCR profile 会入队全量重建。
+- **状态展示**：运行时安装、模型下载、模型运行是三个独立状态。Web 分别展示 `installing/installed/failed`、由真实下载字节聚合出的百分比/已下载量/总量/速度/ETA，以及 `stopped/starting/running/unhealthy`；只有本地下载和加载都成功才写 100%，失败可重试，切换模型后按第 9 章重建索引代次。
 - **视觉模型**：`vision_profile` 与 `active_profile` 分离管理，各自独立安装、下载、启停与切换。换视觉模型只重建图片表 `kb_<kb_id>__img`，文本代次不动；任一模型不可用时只降级对应模态，另一模态继续服务。
 
 ### 15.3 uv 与按需依赖
@@ -1194,10 +1201,11 @@ local-models = [
   "torch",
   "transformers",
   "sentence-transformers",
+  "rapidocr-onnxruntime",
 ]
 ```
 
-基础 `uv sync` 和纯线上模式只安装 MCP、Web、解析、检索等基础依赖，**不得包含本地机器学习库**，服务入口也不得在启动时导入这些库。首次在 Web 点击“启动本地模型”时，服务先创建 `runtime_install` 任务，通过 uv 安装 `local-models` extra，再确保模型已下载并启动；本地运行时采用延迟导入/独立子进程隔离。**只有启动本地模型才触发运行时安装，仅下载模型文件不安装机器学习依赖**；CLI 可执行等价的 `uv sync --extra local-models`。
+基础 `uv sync` 和纯线上模式只安装 MCP、Web、解析、检索等基础依赖，**不得包含本地机器学习库**，服务入口也不得在启动时导入这些库。在 Web 点击“下载”或“启动”本地模型时，下载任务会先检测对应运行库，缺失则在同一任务里执行 `uv sync --extra local-models`，成功后再下载模型并展示真实进度；本地运行时采用延迟导入/独立子进程隔离。CLI 可执行等价的 `uv sync --extra local-models`。
 
 ---
 

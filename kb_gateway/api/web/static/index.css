@@ -325,13 +325,85 @@ dialog::backdrop {
   background: #fff;
 }
 
-#kb-dialog-body {
+#kb-dialog-body,
+#model-dialog-body {
   max-height: calc(88vh - 4rem);
   padding: 1.25rem;
   overflow-y: auto;
 }
 
-#kb-dialog-body .kb-form {
+#kb-dialog-body .kb-form,
+#model-dialog-body .kb-form {
   padding: 0;
   box-shadow: none;
+}
+
+.kb-form label[hidden],
+.kb-form .online-field[hidden] {
+  display: none;
+}
+
+.model-download-bar {
+  margin-top: 1rem;
+  padding: .9rem 1rem;
+  background: #fff;
+  border-radius: .5rem;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, .06);
+}
+
+.model-settings {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: .75rem 1rem;
+  align-items: end;
+  margin: .6rem 0;
+}
+
+.model-settings label {
+  display: flex;
+  flex-direction: column;
+  gap: .3rem;
+  font-size: .85rem;
+  color: #334155;
+}
+
+.model-settings input,
+.model-settings select {
+  padding: .45rem .55rem;
+  border: 1px solid #cbd5e1;
+  border-radius: .35rem;
+  font: inherit;
+  background: #fff;
+}
+
+.kb-form label.muted {
+  opacity: .55;
+}
+
+#model-table h2 {
+  margin-top: 1.5rem;
+}
+
+#model-table .actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .35rem;
+  min-width: 12rem;
+}
+
+.download-progress {
+  display: flex;
+  align-items: center;
+  gap: .45rem;
+  margin-top: .45rem;
+  min-width: 11rem;
+}
+
+.download-progress progress {
+  width: 8rem;
+  height: .7rem;
+}
+
+.model-runtime-cell small {
+  overflow-wrap: anywhere;
 }

@@ -43,6 +43,22 @@ def _eligible(repo_rel: str, kb: KnowledgeBase) -> bool:
     return matches_glob(scan_rel, kb.include) and not matches_glob(scan_rel, kb.exclude)
 
 
+def _eligible_image(ctx: RegistryContext, kb: KnowledgeBase, repo_rel: str) -> bool:
+    """判断图片资产是否参与知识库索引，仅应用 exclude 与格式白名单。"""
+    image_config = ctx.registry.embedding.image
+    if not image_config.enabled or PurePosixPath(repo_rel).suffix.lower().lstrip(".") not in image_config.formats:
+        return False
+    root = kb.knowledge_root.strip("./")
+    if root:
+        try:
+            scan_rel = PurePosixPath(repo_rel).relative_to(root).as_posix()
+        except ValueError:
+            return False
+    else:
+        scan_rel = PurePosixPath(repo_rel).as_posix()
+    return not matches_glob(scan_rel, kb.exclude)
+
+
 def _current_rev(ctx: RegistryContext, kb: KnowledgeBase, ref: str) -> str:
     """解析登记 ref 的完整提交哈希。
 
@@ -77,6 +93,10 @@ def _filesystem_snapshot(ctx: RegistryContext, kb: KnowledgeBase) -> tuple[str, 
             continue
         repo_rel = file.resolve().relative_to(repo).as_posix()
         if _eligible(repo_rel, kb):
+            hashes[repo_rel] = hashlib.sha256(file.read_bytes()).hexdigest()
+            continue
+        # 图片不属于 Markdown include，但仍需参与指纹；仅应用 exclude 与格式白名单。
+        if _eligible_image(ctx, kb, repo_rel):
             hashes[repo_rel] = hashlib.sha256(file.read_bytes()).hexdigest()
     fingerprint = hashlib.sha256()
     for path, digest in sorted(hashes.items()):
@@ -121,7 +141,7 @@ def _git_dirty(ctx: RegistryContext, kb: KnowledgeBase) -> dict[str, str]:
         path = entry[3:]
         if "R" in status or "C" in status:
             index += 1
-        if _eligible(path, kb):
+        if _eligible(path, kb) or _eligible_image(ctx, kb, path):
             changes[path] = status
     return changes
 
@@ -337,6 +357,10 @@ class AutomationService:
         self._wake_event.set()
         return job
 
+    def wake(self) -> None:
+        """唤醒后台 worker，立即消费新入队的任务（含模型安装/下载）。"""
+        self._wake_event.set()
+
     def status(self, kb_id: str, ref: str | None = None) -> dict[str, Any]:
         """查询单库自动化状态和队列计数。
 
@@ -481,11 +505,15 @@ class AutomationService:
                 store.record_error(kb.kb_id, ref, str(exc))
 
     def _execute(self, job: dict[str, Any]) -> None:
-        """在后台线程调用 P0/P1 兼容的 index_kb 并发布任务结果。
+        """按任务类型分发：reindex 走索引，模型任务走 ModelManager。
 
         Args:
             job: 已领取的 running 任务。
         """
+        job_type = job.get("job_type") or "reindex"
+        if job_type in {"runtime_install", "model_download"}:
+            self._execute_model(job)
+            return
         try:
             ctx, store = self._context_store()
             kb = ctx.kb(job["kb_id"])
@@ -499,6 +527,29 @@ class AutomationService:
             )
         except Exception as exc:  # noqa: BLE001 - 索引异常需进入持久化重试状态机
             _LOGGER.warning("索引任务 %s 失败：%s", job["job_id"], exc)
+            _, store = self._context_store()
+            store.mark_failed(job["job_id"], self._owner, str(exc), self.retry_base)
+
+    def _execute_model(self, job: dict[str, Any]) -> None:
+        """在后台线程执行模型安装或下载，并发布任务结果。
+
+        Args:
+            job: 已领取的 running 模型任务。
+        """
+        try:
+            ctx, store = self._context_store()
+            from ..models.manager import ModelManager  # 延迟导入避免循环依赖
+
+            manager = ModelManager(self.config_path or (ctx.file if ctx else None))
+            if job["job_type"] == "runtime_install":
+                result = manager.execute_install()
+            else:
+                result = manager.execute_download(job["ref"])
+            if not result.get("ok"):
+                raise RuntimeError(result.get("log") or "模型任务执行失败")
+            store.mark_succeeded(job["job_id"], self._owner, None, {"model": result})
+        except Exception as exc:  # noqa: BLE001 - 模型任务异常需进入持久化重试状态机
+            _LOGGER.warning("模型任务 %s 失败：%s", job["job_id"], exc)
             _, store = self._context_store()
             store.mark_failed(job["job_id"], self._owner, str(exc), self.retry_base)
 

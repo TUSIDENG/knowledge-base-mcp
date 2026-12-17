@@ -15,6 +15,7 @@ def kb_search(
     top_k: int = 8,
     mode: str = "hybrid",
     ref: str | None = None,
+    modalities: list[str] | None = None,
 ) -> dict:
     """在单个知识库的主索引 ref 上执行混合检索。
 
@@ -27,6 +28,7 @@ def kb_search(
         top_k: 最大返回结果数。
         mode: hybrid、vector 或 bm25。
         ref: 请求的阅读版本；当前只允许配置的 ``index_ref``。
+        modalities: text、image 的非空子集，默认仅检索文本。
 
     Returns:
         检索结果及实际服务的 ``ref``。
@@ -35,6 +37,6 @@ def kb_search(
         ValueError: 请求了尚未支持的其他 ref。
     """
     selected = ctx.kb(kb_id).resolve_ref(ref)
-    result = vector_search(ctx, kb_id, query, prefixes, filters, top_k, mode)
+    result = vector_search(ctx, kb_id, query, prefixes, filters, top_k, mode, modalities=modalities)
     result["ref"] = selected
     return result

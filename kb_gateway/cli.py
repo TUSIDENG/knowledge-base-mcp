@@ -16,14 +16,59 @@ from .tool import install_kb_hooks, kb_list, kb_register
 INIT_TEMPLATE = """version: 1
 embedding:
   active_profile: builtin-hash
+  # vision_profile: clip-zh   # 配置后图片走独立向量表；留空则图片只保留 caption 文本向量
+  # ocr_profile: local-ocr    # 配置后提取图片文字并入 caption
+  download:
+    source: huggingface       # huggingface | modelscope
+    # hf_endpoint: https://hf-mirror.com
+    # proxy: http://127.0.0.1:7890
+  image:
+    enabled: true             # 关闭后不解析图片
+    max_size_mb: 10
+    max_edge: 2048
+    min_edge: 224
+    formats: [png, jpg, jpeg, webp]
   profiles:
     - profile_id: builtin-hash
       type: builtin          # 仅离线冒烟；生产改成 online 或 local
       dim: 512
       batch_size: 32
+    # 线上模型示例：填写后即连即用，不安装任何本地机器学习依赖
+    # - profile_id: openai-default
+    #   type: online
+    #   provider: openai
+    #   endpoint: https://api.openai.com/v1
+    #   model: text-embedding-3-small
+    #   secret_ref: env:OPENAI_API_KEY
+    #   dim: 1536
+    #   batch_size: 16
+    # 本地模型示例：下载时才通过 uv 安装 local-models extra
+    # - profile_id: local-bge-m3
+    #   type: local
+    #   modality: text
+    #   model: BAAI/bge-m3
+    #   revision: main
+    #   dim: 1024
+    #   batch_size: 16
+    # 视觉模型示例（图片向量专用，与文本 profile 相互独立）
+    # - profile_id: clip-zh
+    #   type: local
+    #   modality: vision
+    #   model: OFA-Sys/chinese-clip-vit-base-patch16
+    #   revision: main
+    #   dim: 512
+    #   batch_size: 8
+    # OCR 模型示例：不建向量，提取图片文字并入 caption
+    # - profile_id: local-ocr
+    #   type: local
+    #   modality: ocr
+    #   model: RapidAI/RapidOCR
+    #   revision: master
+    #   dim: 0
 storage:
   lancedb_path: ~/.kb-gateway/data/lance
   sqlite_path: ~/.kb-gateway/data/meta.db
+  model_cache_path: ~/.kb-gateway/models   # 本地模型只能下载到该目录内
 knowledge_bases: []
 """
 
