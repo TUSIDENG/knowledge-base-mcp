@@ -13,8 +13,9 @@ from typing import Any
 
 from ..common import TEXT_SUFFIXES, matches_glob, run_git
 from ..config import KnowledgeBase, RegistryContext, load_registry
-from ..storage.jobs import AutomationStore
+from ..storage.jobs import MAINTENANCE_JOB_TYPE, AutomationStore
 from .indexing import index_kb
+from .maintenance import optimize_vectors
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -512,7 +513,7 @@ class AutomationService:
                 store.record_error(kb.kb_id, ref, str(exc))
 
     def _execute(self, job: dict[str, Any]) -> None:
-        """按任务类型分发：reindex 走索引，模型任务走 ModelManager。
+        """按任务类型分发：reindex 走索引，maintenance 走向量表维护，模型任务走 ModelManager。
 
         Args:
             job: 已领取的 running 任务。
@@ -520,6 +521,9 @@ class AutomationService:
         job_type = job.get("job_type") or "reindex"
         if job_type in {"runtime_install", "model_download"}:
             self._execute_model(job)
+            return
+        if job_type == MAINTENANCE_JOB_TYPE:
+            self._execute_maintenance(job)
             return
         try:
             ctx, store = self._context_store()
@@ -559,6 +563,25 @@ class AutomationService:
             _LOGGER.warning("模型任务 %s 失败：%s", job["job_id"], exc)
             _, store = self._context_store()
             store.mark_failed(job["job_id"], self._owner, str(exc), self.retry_base)
+
+    def _execute_maintenance(self, job: dict[str, Any]) -> None:
+        """在后台线程执行向量表 compaction 与旧版本清理。
+
+        维护任务不推进 ``automation_state``，避免把最后一次索引成功时间刷成本次维护时间。
+
+        Args:
+            job: 已领取的 running 维护任务。
+        """
+        try:
+            ctx, store = self._context_store()
+            kb = ctx.kb(job["kb_id"])
+            _validate_ref(kb, job["ref"])
+            result = optimize_vectors(ctx, kb)
+            store.mark_succeeded(job["job_id"], self._owner, None, result, advance_state=False)
+        except Exception as exc:  # noqa: BLE001 - 维护失败需进入持久化重试状态机
+            _LOGGER.warning("维护任务 %s 失败：%s", job["job_id"], exc)
+            _, store = self._context_store()
+            store.mark_failed(job["job_id"], self._owner, str(exc), self.retry_base, advance_state=False)
 
     def _run(self) -> None:
         """串行执行任务，并在空闲时运行 watcher 与定时对账。"""

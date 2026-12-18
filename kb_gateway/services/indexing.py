@@ -18,6 +18,7 @@ from ..core.parser import first_heading, parse_markdown
 from ..models.generation import text_generation, vision_generation
 from ..storage.state import StateStore
 from ..storage.vector import ImageVectorStore, VectorStore
+from .maintenance import schedule_maintenance
 
 
 @dataclass
@@ -31,6 +32,7 @@ class IndexReport:
     chunks: int = 0
     images: int = 0
     image_vectors: int = 0
+    maintenance_job: str | None = None
     errors: list[str] = field(default_factory=list)
 
     def to_dict(self) -> dict:
@@ -44,6 +46,7 @@ class IndexReport:
             "chunks": self.chunks,
             "images": self.images,
             "image_vectors": self.image_vectors,
+            "maintenance_job": self.maintenance_job,
             "errors": self.errors,
         }
 
@@ -477,6 +480,8 @@ def index_kb(ctx: RegistryContext, kb: KnowledgeBase, full: bool = False) -> Ind
             store = VectorStore(ctx.registry.storage.lancedb_path, kb.kb_id, previous_state["vector_dim"])
 
         vectors_by_path: dict[str, list[list[float]]] = {}
+        wrote_text = False
+        wrote_images = False
         vector_pending = [item for item in pending if item[2]]
         texts = [chunk.content for doc, chunks, _, _ in vector_pending for chunk in chunks]
         if texts:
@@ -494,8 +499,10 @@ def index_kb(ctx: RegistryContext, kb: KnowledgeBase, full: bool = False) -> Ind
             if vector_needed and store:
                 if rows:
                     store.upsert_doc(rows)
+                    wrote_text = True
                 else:
                     store.delete_docs([doc_id])
+                    wrote_text = True
             state.replace_chunks(kb.kb_id, doc_id, rows)
 
             if profile:
@@ -635,6 +642,7 @@ def index_kb(ctx: RegistryContext, kb: KnowledgeBase, full: bool = False) -> Ind
                         | {"vector": image_vector_cache[row["image_hash"]]}
                     )
                 image_store.upsert_doc(vector_rows)
+                wrote_images = True
                 for row in image_rows:
                     row["vector_ready"] = True
                 report.image_vectors += len(vector_rows)
@@ -647,6 +655,7 @@ def index_kb(ctx: RegistryContext, kb: KnowledgeBase, full: bool = False) -> Ind
                     )
                 if image_store:
                     image_store.delete_docs([doc_id])
+                    wrote_images = True
 
             for row in image_rows:
                 row.pop("_bytes", None)
@@ -657,8 +666,10 @@ def index_kb(ctx: RegistryContext, kb: KnowledgeBase, full: bool = False) -> Ind
             removed_ids = [previous[path]["doc_id"] for path in removed]
             if store:
                 store.delete_docs(removed_ids)
+                wrote_text = True
             if image_store:
                 image_store.delete_docs(removed_ids)
+                wrote_images = True
             state.delete_doc_images(kb.kb_id, removed_ids)
             state.drop_docs(kb.kb_id, removed)
             report.deleted = len(removed)
@@ -678,6 +689,14 @@ def index_kb(ctx: RegistryContext, kb: KnowledgeBase, full: bool = False) -> Ind
             image_count=state.count_images(kb.kb_id),
         )
         state.commit()
+        if wrote_text or wrote_images:
+            try:
+                job = schedule_maintenance(ctx, kb)
+            except Exception as exc:  # noqa: BLE001 - 维护入队失败不能回滚已完成的索引
+                report.errors.append(f"向量维护任务入队失败：{exc}")
+            else:
+                if job:
+                    report.maintenance_job = job["job_id"]
         return report
     finally:
         state.close()

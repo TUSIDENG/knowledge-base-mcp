@@ -165,6 +165,30 @@ kb-gateway serve --transport streamable-http --host 127.0.0.1 --port 8787
 
 注册表和索引数据都在安装包外。升级或替换程序目录时仍应备份注册表，并避免把真实注册表或密钥提交到 Git。
 
+### 3.4 向量表维护
+
+LanceDB 每次写入都会生成新的 fragment 和版本，删除的旧文件只有在 compaction 之后才会真正回收。网关的处理方式是：**索引收尾只把维护排入后台队列，不在索引线程里直接执行**。
+
+```yaml
+maintenance:
+  optimize: true            # 关闭后索引收尾不再排维护任务
+  retention_days: 7         # 历史版本保留天数；0 表示只保留最新版本
+```
+
+- 触发条件：本轮索引确实写入过向量（新增、更新或删除），且 `maintenance.optimize` 为真。
+- 执行方式：`maintenance` 类型的任务由 `serve` 启动的后台 worker 执行，Web 索引状态页的“最近任务”可以看到排队与结果；同一知识库已有排队任务时不会重复入队。
+- 保留期按**版本年龄**计算：`retention_days: 7` 意味着 7 天内产生的旧版本仍占磁盘；需要立刻瘦身时把保留期设为 `0`。
+- `retention_days: 0` 会删除除最新版本外的全部历史版本，**放弃时间旅行**，并要求此时没有其他进程读取旧版本，建议先停止服务。
+
+手动执行一次维护（同步执行，适合首次收敛历史文件或排查问题）：
+
+```powershell
+kb-gateway optimize --kb demo --retention-days 0
+kb-gateway optimize --all
+```
+
+命令输出每个知识库的 `text` / `image` 两张表状态：`optimized` 表示已合并并清理，`missing` 表示该表尚不存在，`error` 表示失败原因。
+
 ## 4. 升级与卸载
 
 ### 4.1 wheel

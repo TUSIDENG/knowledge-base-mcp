@@ -234,10 +234,18 @@ class KnowledgeBase(BaseModel):
         return selected
 
 
+class MaintenanceConfig(BaseModel):
+    """向量表维护策略：索引收尾只入队，由后台任务合并小文件并清理旧版本。"""
+
+    optimize: bool = True
+    retention_days: int = Field(default=7, ge=0)
+
+
 class Registry(BaseModel):
     version: int = 1
     embedding: EmbeddingConfig = Field(default_factory=EmbeddingConfig)
     storage: StorageConfig = Field(default_factory=StorageConfig)
+    maintenance: MaintenanceConfig = Field(default_factory=MaintenanceConfig)
     knowledge_bases: list[KnowledgeBase] = Field(default_factory=list)
 
     def kb(self, kb_id: str) -> KnowledgeBase:

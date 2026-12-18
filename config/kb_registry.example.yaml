@@ -34,6 +34,9 @@ storage:
   lancedb_path: ../.kb-data/lance
   sqlite_path: ../.kb-data/meta.db
   model_cache_path: ../.kb-data/models   # 本地模型只能下载到该目录内
+maintenance:
+  optimize: true            # 索引收尾只排任务，由后台 worker 合并小文件并清理历史版本
+  retention_days: 7         # 历史版本保留天数；0 表示只保留最新版本（不能回滚且要求无并发读写）
 knowledge_bases:
   - kb_id: knowledge-base-mcp
     display_name: 多 Agent 共享知识库

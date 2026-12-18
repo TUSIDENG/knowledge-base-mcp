@@ -10,6 +10,7 @@ from pathlib import Path
 
 from .config import load_registry, registry_file
 from .services.indexing import index_kb
+from .services.maintenance import optimize_vectors
 from .storage.jobs import AutomationStore
 from .tool import install_kb_hooks, kb_list, kb_register
 
@@ -69,6 +70,9 @@ storage:
   lancedb_path: ~/.kb-gateway/data/lance
   sqlite_path: ~/.kb-gateway/data/meta.db
   model_cache_path: ~/.kb-gateway/models   # 本地模型只能下载到该目录内
+maintenance:
+  optimize: true            # 索引收尾只排任务，由后台 worker 合并小文件并清理历史版本
+  retention_days: 7         # 历史版本保留天数；0 表示只保留最新版本（不能回滚且要求无并发读写）
 knowledge_bases: []
 """
 
@@ -159,6 +163,32 @@ def _cmd_reindex(args: argparse.Namespace) -> int:
     for kb in targets:
         try:
             reports.append(index_kb(ctx, kb, full=args.full).to_dict())
+        except Exception as exc:  # noqa: BLE001 - CLI 需要一次性汇总所有失败
+            failed = True
+            reports.append({"kb_id": kb.kb_id, "error": str(exc)})
+    _print({"reports": reports})
+    return 1 if failed else 0
+
+
+def _cmd_optimize(args: argparse.Namespace) -> int:
+    """同步执行向量表维护，直接合并小文件并清理历史版本。
+
+    Args:
+        args: CLI 参数，包含 --kb / --all 与可覆盖的 retention_days。
+
+    Returns:
+        进程退出码；任一知识库失败时返回 1。
+    """
+    ctx = load_registry(args.config)
+    targets = ctx.registry.knowledge_bases if args.all else [ctx.kb(args.kb)]
+    if not targets:
+        _print({"error": "没有可维护的知识库"})
+        return 1
+    reports = []
+    failed = False
+    for kb in targets:
+        try:
+            reports.append(optimize_vectors(ctx, kb, args.retention_days))
         except Exception as exc:  # noqa: BLE001 - CLI 需要一次性汇总所有失败
             failed = True
             reports.append({"kb_id": kb.kb_id, "error": str(exc)})
@@ -468,6 +498,17 @@ def build_parser() -> argparse.ArgumentParser:
     target.add_argument("--all", action="store_true")
     reindex.add_argument("--full", action="store_true", help="忽略内容哈希，全量重建")
     reindex.set_defaults(func=_cmd_reindex)
+
+    optimize = sub.add_parser("optimize", help="合并向量表小文件并清理历史版本", parents=[common])
+    optimize_target = optimize.add_mutually_exclusive_group(required=True)
+    optimize_target.add_argument("--kb")
+    optimize_target.add_argument("--all", action="store_true")
+    optimize.add_argument(
+        "--retention-days",
+        type=int,
+        help="历史版本保留天数，覆盖注册表配置；0 表示只保留最新版本",
+    )
+    optimize.set_defaults(func=_cmd_optimize)
 
     listing = sub.add_parser("list", help="列出知识库与索引状态", parents=[common])
     listing.add_argument("--prefixes", action="store_true")

@@ -134,6 +134,8 @@ uv sync --extra local-models
 
 无论走 CLI、Web 还是 MCP 接口，新增知识库都会同时为该仓库安装 hook；远程客户端的仓库不在服务所在机器时，改用 `kb_hooks_template` 取脚本自行写入本地 `.git/hooks`。
 
+索引收尾只把向量表维护排入后台任务队列（`maintenance.optimize` / `maintenance.retention_days`），compaction 与旧版本清理由 worker 异步执行，不阻塞索引；需要立刻收敛历史文件时执行 `kb-gateway optimize --kb <id> --retention-days 0`。
+
 最小可用配置：
 
 ```yaml

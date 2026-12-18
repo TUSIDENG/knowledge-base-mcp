@@ -15,6 +15,7 @@ from ..common import now_iso
 JOB_STATUSES = ("queued", "running", "retry_wait", "succeeded", "failed")
 ACTIVE_STATUSES = ("queued", "running", "retry_wait")
 MODEL_JOB_TYPES = ("runtime_install", "model_download")
+MAINTENANCE_JOB_TYPE = "maintenance"
 JOB_SCOPES = ("knowledge", "model")
 
 
@@ -336,6 +337,66 @@ class AutomationStore:
             )
             return _job_dict(conn.execute("SELECT * FROM automation_jobs WHERE job_id = ?", (job_id,)).fetchone())
 
+    def enqueue_maintenance(
+        self,
+        kb_id: str,
+        ref: str,
+        source: str = "index",
+        max_attempts: int = 2,
+    ) -> dict[str, Any]:
+        """入队向量表维护任务，按知识库与 ref 去重。
+
+        索引收尾只调用本方法排队，由后台 worker 异步执行 optimize；同一知识库已有
+        排队或运行中的维护任务时直接复用，避免连续索引产生重复 compaction。
+
+        Args:
+            kb_id: 知识库标识。
+            ref: 主索引 ref。
+            source: 触发来源，默认为索引收尾。
+            max_attempts: 最大尝试次数。
+
+        Returns:
+            新任务或去重命中的活动任务。
+        """
+        now = time.time()
+        stamp = now_iso()
+        dedupe_key = f"{MAINTENANCE_JOB_TYPE}:{kb_id}:{ref}"
+        with self._connection(write=True) as conn:
+            active = conn.execute(
+                """
+                SELECT * FROM automation_jobs
+                WHERE dedupe_key = ? AND status IN ('queued', 'running', 'retry_wait')
+                ORDER BY created_at LIMIT 1
+                """,
+                (dedupe_key,),
+            ).fetchone()
+            if active:
+                job = _job_dict(active)
+                job["deduplicated"] = True
+                return job
+            job_id = uuid.uuid4().hex
+            conn.execute(
+                """
+                INSERT INTO automation_jobs (
+                    job_id, kb_id, ref, full, job_type, source, status, max_attempts,
+                    next_retry_at, dedupe_key, created_at, updated_at
+                ) VALUES (?, ?, ?, 0, ?, ?, 'queued', ?, ?, ?, ?, ?)
+                """,
+                (
+                    job_id,
+                    kb_id,
+                    ref,
+                    MAINTENANCE_JOB_TYPE,
+                    source,
+                    max_attempts,
+                    now,
+                    dedupe_key,
+                    stamp,
+                    stamp,
+                ),
+            )
+            return _job_dict(conn.execute("SELECT * FROM automation_jobs WHERE job_id = ?", (job_id,)).fetchone())
+
     def list_jobs(
         self,
         kb_id: str | None = None,
@@ -379,7 +440,7 @@ class AutomationStore:
         where = " WHERE " + " AND ".join(clauses) if clauses else ""
         with self._connection() as conn:
             rows = conn.execute(
-                f"SELECT * FROM automation_jobs{where} ORDER BY created_at DESC, job_id DESC LIMIT ?",
+                f"SELECT * FROM automation_jobs{where} ORDER BY created_at DESC, rowid DESC LIMIT ?",
                 [*params, limit],
             ).fetchall()
         return [_job_dict(row) for row in rows]
@@ -451,7 +512,7 @@ class AutomationStore:
                 """
                 SELECT * FROM automation_jobs
                 WHERE status IN ('queued', 'retry_wait') AND next_retry_at <= ?
-                ORDER BY next_retry_at, created_at, job_id LIMIT 1
+                ORDER BY next_retry_at, created_at, rowid LIMIT 1
                 """,
                 (now,),
             ).fetchone()
@@ -475,14 +536,17 @@ class AutomationStore:
         owner: str,
         indexed_rev: str | None,
         report: dict[str, Any],
+        advance_state: bool = True,
     ) -> dict[str, Any]:
-        """在索引成功后完成任务，并只推进该任务观察到的版本。
+        """在任务成功后标记状态，并按需推进该任务观察到的版本。
 
         Args:
             job_id: 任务标识。
             owner: 持有执行租约的 worker。
             indexed_rev: 已成功索引的提交哈希或内容指纹。
-            report: `IndexReport` 的序列化结果。
+            report: `IndexReport` 或维护报告的序列化结果。
+            advance_state: 为假时不改写 ``automation_state``，用于维护任务，
+                避免把“最后一次索引成功时间”错误地刷新。
 
         Returns:
             更新后的任务。
@@ -504,6 +568,8 @@ class AutomationStore:
                 """,
                 (json.dumps(report, ensure_ascii=False), stamp, stamp, job_id),
             )
+            if not advance_state:
+                return _job_dict(conn.execute("SELECT * FROM automation_jobs WHERE job_id = ?", (job_id,)).fetchone())
             self._ensure_state(conn, row["kb_id"], row["ref"], stamp)
             conn.execute(
                 """
@@ -516,7 +582,14 @@ class AutomationStore:
             )
             return _job_dict(conn.execute("SELECT * FROM automation_jobs WHERE job_id = ?", (job_id,)).fetchone())
 
-    def mark_failed(self, job_id: str, owner: str, error: str, retry_base: float = 2.0) -> dict[str, Any]:
+    def mark_failed(
+        self,
+        job_id: str,
+        owner: str,
+        error: str,
+        retry_base: float = 2.0,
+        advance_state: bool = True,
+    ) -> dict[str, Any]:
         """按指数退避重试失败任务，达到次数后进入 failed。
 
         Args:
@@ -524,6 +597,8 @@ class AutomationStore:
             owner: 持有执行租约的 worker。
             error: 最近一次执行错误。
             retry_base: 首次重试的退避秒数。
+            advance_state: 为假时不再写入 ``automation_state.last_error``，用于维护任务，
+                避免把向量维护失败误报成索引失败。
 
         Returns:
             更新后的 retry_wait 或 failed 任务。
@@ -546,6 +621,8 @@ class AutomationStore:
                 """,
                 (status, next_retry, error, None if retryable else stamp, stamp, job_id),
             )
+            if not advance_state:
+                return _job_dict(conn.execute("SELECT * FROM automation_jobs WHERE job_id = ?", (job_id,)).fetchone())
             self._ensure_state(conn, row["kb_id"], row["ref"], stamp)
             conn.execute(
                 """
@@ -698,6 +775,9 @@ class AutomationStore:
     def kb_status(self, kb_id: str, ref: str) -> dict[str, Any]:
         """汇总单库单 ref 的版本、dirty、错误和任务计数。
 
+        计数只统计索引类任务：维护任务（maintenance）不改变知识库的可检索性，
+        计入会让“索引中”状态与活动任务数长期虚高。
+
         Args:
             kb_id: 知识库标识。
             ref: 要查询的 ref。
@@ -711,8 +791,12 @@ class AutomationStore:
             ).fetchone()
             counts = {status: 0 for status in JOB_STATUSES}
             for count_row in conn.execute(
-                "SELECT status, COUNT(*) AS count FROM automation_jobs WHERE kb_id = ? AND ref = ? GROUP BY status",
-                (kb_id, ref),
+                """
+                SELECT status, COUNT(*) AS count FROM automation_jobs
+                WHERE kb_id = ? AND ref = ? AND job_type != ?
+                GROUP BY status
+                """,
+                (kb_id, ref, MAINTENANCE_JOB_TYPE),
             ):
                 counts[count_row["status"]] = count_row["count"]
         result = {
