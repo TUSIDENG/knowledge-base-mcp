@@ -14,14 +14,27 @@ from ..common import now_iso
 
 JOB_STATUSES = ("queued", "running", "retry_wait", "succeeded", "failed")
 ACTIVE_STATUSES = ("queued", "running", "retry_wait")
+MODEL_JOB_TYPES = ("runtime_install", "model_download")
+JOB_SCOPES = ("knowledge", "model")
 
 
 def _job_dict(row: sqlite3.Row) -> dict[str, Any]:
-    """把 SQLite 任务行转换为 JSON 可序列化字典。"""
+    """把 SQLite 任务行转换为 JSON 可序列化字典。
+
+    除原始字段外补出派生的 ``scope``：模型运行库安装与模型下载归为 ``model``，
+    其余归为 ``knowledge``，供任务列表按作用域区分与过滤。
+
+    Args:
+        row: 任务表查询结果行。
+
+    Returns:
+        可直接序列化的任务字典。
+    """
     job = dict(row)
     job["full"] = bool(job["full"])
     job["report"] = json.loads(job.pop("report_json") or "{}")
     job["deduplicated"] = False
+    job["scope"] = "model" if job.get("job_type") in MODEL_JOB_TYPES else "knowledge"
     return job
 
 
@@ -328,6 +341,7 @@ class AutomationStore:
         kb_id: str | None = None,
         status: str | None = None,
         limit: int = 100,
+        scope: str | None = None,
     ) -> list[dict[str, Any]]:
         """按创建时间倒序列出持久化任务，供 CLI 与管理 API 查询。
 
@@ -335,12 +349,18 @@ class AutomationStore:
             kb_id: 可选知识库过滤条件。
             status: 可选状态过滤条件。
             limit: 最大返回数量，限制在 1 到 500。
+            scope: 可选作用域过滤，``knowledge`` 只看索引任务，``model`` 只看模型运行库与下载任务。
 
         Returns:
-            任务字典列表。
+            任务字典列表，每项附带派生字段 ``scope``。
+
+        Raises:
+            ValueError: 状态或作用域不是已知取值。
         """
         if status is not None and status not in JOB_STATUSES:
             raise ValueError(f"未知任务状态：{status}")
+        if scope is not None and scope not in JOB_SCOPES:
+            raise ValueError(f"未知任务作用域：{scope}")
         limit = max(1, min(int(limit), 500))
         clauses: list[str] = []
         params: list[Any] = []
@@ -350,6 +370,12 @@ class AutomationStore:
         if status:
             clauses.append("status = ?")
             params.append(status)
+        if scope == "model":
+            clauses.append(f"job_type IN ({','.join('?' * len(MODEL_JOB_TYPES))})")
+            params.extend(MODEL_JOB_TYPES)
+        elif scope == "knowledge":
+            clauses.append(f"job_type NOT IN ({','.join('?' * len(MODEL_JOB_TYPES))})")
+            params.extend(MODEL_JOB_TYPES)
         where = " WHERE " + " AND ".join(clauses) if clauses else ""
         with self._connection() as conn:
             rows = conn.execute(

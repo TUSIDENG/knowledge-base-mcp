@@ -63,7 +63,7 @@ Agent(codex/opencode/gemini) ──MCP──▶ KB Gateway ──▶ 存储
 - **版本边界**：`serve_refs` 与 `allow_working_ref` 仅为预留配置，不启用多 ref 或 working 草稿；避免不同分支覆盖同一套索引
 - **图片/图表检索（P5）**：Markdown 中的架构图、ER 图会生成 caption 文本分块；配置 `vision_profile` 后使用本地 CLIP 双塔写入独立图片表 `kb_<kb_id>__img`，视觉依赖不可用时保留 caption 检索
 - **索引**：committed 内容走 Git 对象库（`git show <ref>:<path>`）；watcher、hook 和定时对账统一进入 SQLite 持久化队列，支持幂等、重试和重启恢复
-- **Web 管理面**：HTMX + Jinja2 单实例管理页，包含索引状态、知识库新增/编辑、向量模型与提案 diff 审查；提案批准前再次校验 base_version，stale 提案禁止批准
+- **Web 管理面**：HTMX + Jinja2 单实例管理页，包含索引状态、知识库新增/编辑、向量模型与提案 diff 审查；最近任务按类型区分索引任务与模型任务，可按作用域筛选；提案批准前再次校验 base_version，stale 提案禁止批准
 - **模型依赖**：uv 管理项目；线上模型零本地 ML 依赖，只有首次运行本地模型才安装 `local-models` extra 并下载模型
 - **并发隔离（实验性，暂缓）**：每个 Worker 一个独立 `git worktree`；代码保留但未经完整测试
 - **黑板通信（实验性，暂缓）**：4 个 MCP 工具覆盖写、读、租约与冲突仲裁，不属于当前知识共享稳定闭环

@@ -104,10 +104,22 @@ class LocalEmbedder:
         kwargs = {"cache_folder": cache_dir} if cache_dir else {}
         if profile.revision:
             kwargs["revision"] = profile.revision
+        self.batch_size = profile.batch_size
         self._model = SentenceTransformer(profile.model or "", **kwargs)
 
     def embed(self, texts: list[str]) -> list[list[float]]:
-        vectors = self._model.encode(texts, normalize_embeddings=True, batch_size=16)
+        """按 profile 的 batch_size 分批编码，便于用内存换吞吐。
+
+        Args:
+            texts: 待编码文本列表。
+
+        Returns:
+            与输入等长的归一化向量列表。
+
+        Raises:
+            ValueError: 模型输出维度与 profile.dim 不一致。
+        """
+        vectors = self._model.encode(texts, normalize_embeddings=True, batch_size=self.batch_size)
         result = [[float(value) for value in vector] for vector in vectors]
         for vector in result:
             if len(vector) != self.dim:
@@ -165,6 +177,7 @@ class LocalVisionEmbedder:
         self._model = AutoModel.from_pretrained(profile.model, **kwargs)
         self._model.eval()
         self.dim = profile.dim
+        self.batch_size = profile.batch_size
 
     def _to_vectors(self, features) -> list[list[float]]:
         """转换模型输出并校验维度，避免错误配置写入图片表。"""
@@ -175,24 +188,48 @@ class LocalVisionEmbedder:
         return vectors
 
     def encode_images(self, images: list[bytes]) -> list[list[float]]:
+        """按 batch_size 分批编码图片，避免一次性解码过多图片撑爆内存。
+
+        Args:
+            images: 图片二进制列表。
+
+        Returns:
+            与输入等长的图片向量列表。
+        """
         import io
 
         import torch
         from PIL import Image
 
-        loaded = [Image.open(io.BytesIO(data)).convert("RGB") for data in images]
-        inputs = self._processor(images=loaded, return_tensors="pt")
-        with torch.no_grad():
-            features = self._model.get_image_features(**inputs)
-        return self._to_vectors(features)
+        vectors: list[list[float]] = []
+        for start in range(0, len(images), self.batch_size):
+            batch = images[start:start + self.batch_size]
+            loaded = [Image.open(io.BytesIO(data)).convert("RGB") for data in batch]
+            inputs = self._processor(images=loaded, return_tensors="pt")
+            with torch.no_grad():
+                features = self._model.get_image_features(**inputs)
+            vectors.extend(self._to_vectors(features))
+        return vectors
 
     def encode_text(self, texts: list[str]) -> list[list[float]]:
+        """按 batch_size 分批编码查询文本，与图片塔共享同一向量空间。
+
+        Args:
+            texts: 待编码文本列表。
+
+        Returns:
+            与输入等长的文本向量列表。
+        """
         import torch
 
-        inputs = self._processor(text=texts, return_tensors="pt", padding=True, truncation=True)
-        with torch.no_grad():
-            features = self._model.get_text_features(**inputs)
-        return self._to_vectors(features)
+        vectors: list[list[float]] = []
+        for start in range(0, len(texts), self.batch_size):
+            batch = texts[start:start + self.batch_size]
+            inputs = self._processor(text=batch, return_tensors="pt", padding=True, truncation=True)
+            with torch.no_grad():
+                features = self._model.get_text_features(**inputs)
+            vectors.extend(self._to_vectors(features))
+        return vectors
 
 
 def build_vision_embedder(

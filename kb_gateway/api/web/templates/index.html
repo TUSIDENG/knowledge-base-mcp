@@ -7,7 +7,16 @@
   <p class="hint">加载中…</p>
 </div>
 <h2>最近任务</h2>
-<div id="jobs" hx-get="/partials/jobs" hx-trigger="load, every 5s" hx-swap="innerHTML">
+<div class="jobs-filter">
+  <label>任务类型
+    <select id="job-scope-filter" name="scope" hx-get="/partials/jobs" hx-trigger="change" hx-include="this" hx-target="#jobs" hx-swap="innerHTML">
+      <option value="">全部</option>
+      <option value="knowledge">知识库索引</option>
+      <option value="model">模型任务</option>
+    </select>
+  </label>
+</div>
+<div id="jobs" hx-get="/partials/jobs" hx-trigger="load, every 5s" hx-include="#job-scope-filter" hx-swap="innerHTML">
   <p class="hint">加载中…</p>
 </div>
 {% endblock %}

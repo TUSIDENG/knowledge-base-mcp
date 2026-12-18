@@ -58,7 +58,7 @@ embedding:
     #   revision: main
     #   dim: 512
     #   batch_size: 8
-    # OCR 模型示例：不建向量，提取图片文字并入 caption
+    # OCR 模型示例：不单独建向量表；识别文字并入 caption，随文本模型一起编码
     # - profile_id: local-ocr
     #   type: local
     #   modality: ocr
@@ -184,7 +184,7 @@ def _cmd_jobs_list(args: argparse.Namespace) -> int:
     """列出 SQLite 中的持久化任务而不启动后台服务。
 
     Args:
-        args: CLI 参数，支持 kb、status 和 limit 过滤。
+        args: CLI 参数，支持 kb、status、scope 和 limit 过滤。
 
     Returns:
         进程退出码。
@@ -192,7 +192,7 @@ def _cmd_jobs_list(args: argparse.Namespace) -> int:
     ctx = load_registry(args.config)
     ctx.registry.require_storage()
     store = AutomationStore(ctx.registry.storage.sqlite_path)
-    _print({"jobs": store.list_jobs(kb_id=args.kb, status=args.status, limit=args.limit)})
+    _print({"jobs": store.list_jobs(kb_id=args.kb, status=args.status, limit=args.limit, scope=args.scope)})
     return 0
 
 
@@ -478,6 +478,7 @@ def build_parser() -> argparse.ArgumentParser:
     jobs_list = jobs_sub.add_parser("list", help="列出任务", parents=[common])
     jobs_list.add_argument("--kb")
     jobs_list.add_argument("--status", choices=["queued", "running", "retry_wait", "succeeded", "failed"])
+    jobs_list.add_argument("--scope", choices=["knowledge", "model"], help="只看索引任务或模型任务，缺省为全部")
     jobs_list.add_argument("--limit", type=int, default=100)
     jobs_list.set_defaults(func=_cmd_jobs_list)
     jobs_retry = jobs_sub.add_parser("retry", help="重试失败任务", parents=[common])

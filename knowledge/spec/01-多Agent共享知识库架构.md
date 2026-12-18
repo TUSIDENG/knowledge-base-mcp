@@ -947,7 +947,7 @@ CREATE UNIQUE INDEX idx_lease_holder ON blackboard_lease(run_id, holder_agent);
 
 - 增量索引用 debounce 合并（同一文件 5 秒内多次修改只算一次）
 - 全量重建放在后台线程 + 进度上报，不阻塞检索（检索读旧索引，重建完成后原子切换）
-- embedding 批量 `batch_size=16`，可调至 32（内存换速度）
+- embedding 批量 `batch_size` 默认 16，可调至 32（内存换速度）；文本与视觉 profile 都按该值分批编码，OCR 逐图识别不使用该参数
 
 ### 9.2 索引一致性策略
 
@@ -975,6 +975,8 @@ CREATE UNIQUE INDEX idx_lease_holder ON blackboard_lease(run_id, holder_agent);
 | 幂等 | `content_hash + model_generation`，与定位字段组成去重键 |
 | 调度 | `status`、`priority`、`attempt`、`next_retry_at`、`lease_owner/lease_expires_at` |
 | 结果 | `total_chunks / embedded_chunks`、`error`、`created_at / started_at / finished_at` |
+
+任务按其作用域分两类：`knowledge`（索引与重建，`kb_id` 有效）和 `model`（`runtime_install` / `model_download`，`kb_id` 为空、`ref` 存 `profile_id`）。作用域由 `job_type` 派生，不单独建表；任务列表、`GET /api/jobs?scope=` 与 `jobs list --scope` 均可按作用域过滤，Web 任务表额外展示类型标签并把模型任务的 `KB / ref` 渲染为「模型 · profile_id」，避免模型下载看起来像知识库任务。
 
 状态机为 `queued → running → succeeded`；可恢复错误进入 `retry_wait` 后指数退避，超过上限进入 `failed`，也可手动取消为 `cancelled`。服务重启时将过期租约的 `running` 任务回收为 `queued`，chunk ID 由 `(kb_id, ref, path, content_hash, chunk_index, model_generation)` 确定化，保证重放不会制造重复块。
 

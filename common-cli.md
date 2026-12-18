@@ -52,11 +52,12 @@ uv run kb-gateway list --config config/kb_registry.yaml --prefixes
 
 ```bash
 uv run kb-gateway jobs list --config config/kb_registry.yaml --kb knowledge-base-mcp
+uv run kb-gateway jobs list --config config/kb_registry.yaml --scope model --status failed
 uv run kb-gateway jobs list --config config/kb_registry.yaml --status failed --limit 50
 uv run kb-gateway jobs retry <job_id>
 ```
 
-`--status` 可选 `queued` / `running` / `retry_wait` / `succeeded` / `failed`。
+`--status` 可选 `queued` / `running` / `retry_wait` / `succeeded` / `failed`；`--scope` 可选 `knowledge`（索引任务）或 `model`（运行库安装与模型下载），缺省为全部。模型任务的 `kb_id` 为空、`ref` 是模型配置的 `profile_id`。
 
 ## Hook
 

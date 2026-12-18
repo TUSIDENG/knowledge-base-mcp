@@ -1,24 +1,32 @@
+{% set type_labels = {'reindex': '索引', 'model_download': '模型下载', 'runtime_install': '运行库安装'} %}
 <table>
   <thead>
-    <tr><th>job_id</th><th>KB / ref</th><th>状态</th><th>尝试</th><th>来源</th><th>错误</th><th>操作</th></tr>
+    <tr><th>job_id</th><th>类型</th><th>KB / ref</th><th>状态</th><th>尝试</th><th>来源</th><th>错误</th><th>操作</th></tr>
   </thead>
   <tbody>
     {% for job in jobs %}
     <tr>
       <td class="rev">{{ job.job_id }}</td>
-      <td>{{ job.kb_id }} / {{ job.ref }}</td>
+      <td><span class="badge {{ job.scope }}">{{ type_labels.get(job.job_type, job.job_type) }}</span></td>
+      <td>
+        {% if job.scope == 'model' %}
+          {% if job.ref %}模型 · {{ job.ref }}{% else %}本地运行库{% endif %}
+        {% else %}
+          {{ job.kb_id }} / {{ job.ref }}
+        {% endif %}
+      </td>
       <td><span class="badge {{ job.status }}">{{ job.status }}</span></td>
       <td>{{ job.attempt }} / {{ job.max_attempts }}</td>
       <td>{{ job.source }}</td>
       <td>{{ job.error or '' }}</td>
       <td>
         {% if job.status in ('failed', 'retry_wait') %}
-        <button hx-post="/partials/jobs/retry/{{ job.job_id }}" hx-target="#jobs" hx-swap="innerHTML">重试</button>
+        <button hx-post="/partials/jobs/retry/{{ job.job_id }}{% if scope %}?scope={{ scope }}{% endif %}" hx-target="#jobs" hx-swap="innerHTML">重试</button>
         {% endif %}
       </td>
     </tr>
     {% else %}
-    <tr><td colspan="7" class="empty">暂无索引任务。</td></tr>
+    <tr><td colspan="8" class="empty">暂无任务。</td></tr>
     {% endfor %}
   </tbody>
 </table>

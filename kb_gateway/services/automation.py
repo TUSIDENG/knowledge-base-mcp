@@ -329,19 +329,26 @@ class AutomationService:
         self._wake_event.set()
         return job
 
-    def jobs(self, kb_id: str | None = None, status: str | None = None, limit: int = 100) -> list[dict[str, Any]]:
+    def jobs(
+        self,
+        kb_id: str | None = None,
+        status: str | None = None,
+        limit: int = 100,
+        scope: str | None = None,
+    ) -> list[dict[str, Any]]:
         """查询任务，不在 Web 请求线程触发索引。
 
         Args:
             kb_id: 可选知识库过滤条件。
             status: 可选状态过滤条件。
             limit: 最大返回数量。
+            scope: 可选作用域过滤，``knowledge`` 为索引任务，``model`` 为模型任务。
 
         Returns:
             任务列表。
         """
         _, store = self._context_store()
-        return store.list_jobs(kb_id=kb_id, status=status, limit=limit)
+        return store.list_jobs(kb_id=kb_id, status=status, limit=limit, scope=scope)
 
     def retry(self, job_id: str) -> dict[str, Any]:
         """重试持久化任务并唤醒后台 worker。

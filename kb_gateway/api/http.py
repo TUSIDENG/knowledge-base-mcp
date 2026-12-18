@@ -193,13 +193,14 @@ async def api_index_status(request: Request) -> Response:
 
 @mcp.custom_route("/api/jobs", methods=["GET"])
 async def api_jobs(request: Request) -> Response:
-    """按可选 kb_id 和 status 过滤返回持久化任务。"""
+    """按可选 kb_id、status 与 scope 过滤返回持久化任务。"""
     try:
         limit = int(request.query_params.get("limit", "100"))
         jobs = automation.jobs(
             kb_id=request.query_params.get("kb_id"),
             status=request.query_params.get("status"),
             limit=limit,
+            scope=request.query_params.get("scope"),
         )
         return JSONResponse({"jobs": jobs})
     except (KeyError, ValueError, FileNotFoundError, RuntimeError) as exc:
@@ -416,9 +417,10 @@ async def partial_status(request: Request) -> Response:
 
 @mcp.custom_route("/partials/jobs", methods=["GET"])
 async def partial_jobs(request: Request) -> Response:
-    """返回最近任务表片段。"""
+    """返回最近任务表片段，支持按作用域筛选知识库与模型任务。"""
     try:
-        return _render(request, "_jobs_table.html", {"jobs": automation.jobs(limit=100)})
+        scope = request.query_params.get("scope") or None
+        return _render(request, "_jobs_table.html", {"jobs": automation.jobs(limit=100, scope=scope), "scope": scope})
     except (KeyError, ValueError, FileNotFoundError, RuntimeError) as exc:
         return _fragment_error(exc)
 
@@ -435,10 +437,11 @@ async def partial_reindex(request: Request) -> Response:
 
 @mcp.custom_route("/partials/jobs/retry/{job_id}", methods=["POST"])
 async def partial_job_retry(request: Request) -> Response:
-    """HTMX 重试失败任务后返回刷新后的任务表。"""
+    """HTMX 重试失败任务后返回刷新后的任务表，并沿用作用域筛选。"""
     try:
         automation.retry(request.path_params["job_id"])
-        return _render(request, "_jobs_table.html", {"jobs": automation.jobs(limit=100)})
+        scope = request.query_params.get("scope") or None
+        return _render(request, "_jobs_table.html", {"jobs": automation.jobs(limit=100, scope=scope), "scope": scope})
     except (KeyError, ValueError, FileNotFoundError, RuntimeError) as exc:
         return _fragment_error(exc)
 

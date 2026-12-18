@@ -146,6 +146,24 @@ def test_model_worker_dispatch(model_context, monkeypatch) -> None:
     assert store.get_job(job["job_id"])["status"] == "succeeded"
 
 
+def test_job_scope_separates_model_and_index_tasks(model_context) -> None:
+    """模型任务与索引任务靠派生 scope 区分，并可按作用域过滤。"""
+    ctx, _config = model_context
+    store = AutomationStore(ctx.registry.storage.sqlite_path)
+    store.enqueue("demo", "main", source="manual")
+    store.enqueue_model("model_download", "local-a")
+
+    knowledge = store.list_jobs(scope="knowledge")
+    model = store.list_jobs(scope="model")
+
+    assert [job["scope"] for job in knowledge] == ["knowledge"]
+    assert [job["scope"] for job in model] == ["model"]
+    assert model[0]["kb_id"] == "" and model[0]["ref"] == "local-a"
+    assert len(store.list_jobs()) == 2
+    with pytest.raises(ValueError):
+        store.list_jobs(scope="other")
+
+
 def test_start_local_model_auto_installs_dependencies(model_context, monkeypatch) -> None:
     """启动本地模型只入队一个下载任务，依赖安装内联在这个任务里。"""
     _ctx, config = model_context
