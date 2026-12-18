@@ -107,7 +107,7 @@ def kb_hooks_template(ctx: RegistryContext, kb_id: str, url: str = "http://127.0
 
     工具本身不写文件：stdio 模式下客户端与服务同机，HTTP 模式下服务端路径
     对客户端无意义，因此只返回脚本与位置，让 Agent 写到自己的仓库。
-    同机场景也可以直接调用 ``kb_register(install_hooks=true)`` 一步完成。
+    新增知识库时 ``kb_register`` 已默认在同机安装 hooks，这里只用于远程仓库。
 
     Args:
         ctx: 注册表上下文，用于解析仓库路径。

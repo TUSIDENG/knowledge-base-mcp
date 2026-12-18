@@ -227,7 +227,7 @@ fi
 echo "[kb] 已异步入队 → $NEW_REV；完成状态请在 Web 索引页或 kb_stat 查看"
 ```
 
-**安装方式：** 本机仓库可用 `kb-gateway hooks install --kb <kb_id> --url <网关地址>`、桌面控制台，或 MCP 工具 `kb_register(install_hooks=true)` 一步完成注册与安装；三者都直接解析 `.git`/`commondir` 定位 hooks 目录，不需要执行 git 命令。远程客户端的 Agent 调用 `kb_hooks_template` 取回渲染后的两份脚本与目标路径，由 Agent 以 LF 换行写入自己的 `.git/hooks`（该工具不写文件，HTTP 模式下服务端路径对客户端无意义）。
+**安装方式：** 新增知识库时由 `kb-gateway kb add`、Web 表单或 MCP 工具 `kb_register` 自动完成注册与安装（默认行为，`install_hooks=false` 可跳过）；三者都直接解析 `.git`/`commondir` 定位 hooks 目录，不需要执行 git 命令。需要为已有知识库重装时用 `kb-gateway hooks install --kb <kb_id> --url <网关地址>`、桌面控制台或 `kb_register(install_hooks=true)`。远程客户端的 Agent 调用 `kb_hooks_template` 取回渲染后的两份脚本与目标路径，由 Agent 以 LF 换行写入自己的 `.git/hooks`（该工具不写文件，HTTP 模式下服务端路径对客户端无意义）。
 
 **这段 hook 的三个设计要点：**
 

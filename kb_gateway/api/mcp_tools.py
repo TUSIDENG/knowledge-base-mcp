@@ -18,8 +18,8 @@ INSTRUCTIONS = (
     "首次接入或新增知识目录时，调用 kb_register 写回注册表，再用 kb_reindex 触发索引。"
     "需要沉淀结论时调用 kb_write_candidate 提交提案，target_path 只能落在允许写入的目录，"
     "契约类目录会直接拒绝；提案需在 Web 审核，不能绕过。"
-    "需要提交后自动触发索引时，同机可直接 kb_register(install_hooks=true) 安装 post-commit/post-merge；"
-    "远程客户端改用 kb_hooks_template 获取脚本内容与目标路径，"
+    "新增知识库时默认已在同机安装 post-commit/post-merge（install_hooks=false 可跳过）；"
+    "仓库在客户端机器、无法写服务端 .git/hooks 时改用 kb_hooks_template 获取脚本内容与目标路径，"
     "再由 Agent 以 LF 换行写入本地仓库的 .git/hooks。"
     "并行开发能力仅作实验性保留、暂缓且未经完整测试；知识共享场景不要依赖 worktree、黑板或产物合并。"
     "如确需实验，调度方可用 CLI `kb-gateway worktree add` 准备独立目录，"
@@ -72,10 +72,10 @@ def kb_register(
     default_write: str | None = None,
     allow_working_ref: bool | None = None,
     prefix_rules: list[dict] | None = None,
-    install_hooks: bool = False,
+    install_hooks: bool | None = None,
     gateway_url: str = "http://127.0.0.1:8787",
 ) -> dict[str, Any]:
-    """注册或更新知识库；install_hooks=true 可同机安装 hooks。serve_refs/allow_working_ref 仅为预留，当前只服务 index_ref。"""
+    """注册或更新知识库；新增时默认同机安装 hooks，install_hooks=false 可跳过。serve_refs/allow_working_ref 仅为预留，当前只服务 index_ref。"""
     try:
         ctx = load_registry()
     except FileNotFoundError:

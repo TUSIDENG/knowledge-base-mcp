@@ -137,7 +137,14 @@ def _cmd_kb_add(args: argparse.Namespace) -> int:
         vector_enabled=not args.no_vector,
         default_authority=args.authority,
     )
-    _print({"added": result["knowledge_base"], "registry": result["registry"], "checks": result["checks"]})
+    _print(
+        {
+            "added": result["knowledge_base"],
+            "registry": result["registry"],
+            "checks": result["checks"],
+            "hooks": result["hooks"],
+        }
+    )
     return 0
 
 

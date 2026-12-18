@@ -34,13 +34,14 @@ def kb_register(
     default_write: str | None = None,
     allow_working_ref: bool | None = None,
     prefix_rules: list[dict] | None = None,
-    install_hooks: bool = False,
+    install_hooks: bool | None = None,
     gateway_url: str = "http://127.0.0.1:8787",
 ) -> dict:
     """注册新知识库或部分更新已有配置，并写回注册表。
 
     未提供的参数保持原值；新增知识库时使用与 CLI 一致的默认值。写入前会
-    先做单库与整体注册表校验，校验失败不会改动文件。
+    先做单库与整体注册表校验，校验失败不会改动文件。新增成功后默认在同一
+    台机器为该仓库安装 post-commit/post-merge 通知脚本。
 
     Args:
         ctx: 注册表上下文，提供文件路径与相对路径基准目录。
@@ -59,7 +60,8 @@ def kb_register(
         default_write: 默认写入策略；新增 external 时默认 ``proposal_only``。
         allow_working_ref: 预留配置；当前不索引或提供 working ref 草稿。
         prefix_rules: 目录前缀规则列表，每项包含 glob 与可选 authority/write。
-        install_hooks: 为真时在本服务所在机器写入 post-commit/post-merge。
+        install_hooks: 是否写入 post-commit/post-merge；不传时新增知识库自动安装，
+            更新已有知识库不改动 hooks，显式传 ``True`` 才重装。
         gateway_url: hook 回调的常驻网关地址。
 
     Returns:
@@ -132,8 +134,10 @@ def kb_register(
     Registry.model_validate(data)
     save_raw(path, data)
 
+    # 默认在新增时安装 hook；更新已有知识库只有在显式传 True 时才重装。
+    should_install_hooks = existing_index is None if install_hooks is None else install_hooks
     hooks: dict | None = None
-    if install_hooks:
+    if should_install_hooks:
         try:
             # 重新加载，确保刚创建的知识库也能被 hooks 安装逻辑解析。
             hooks = install_kb_hooks(load_registry(path), kb_id, gateway_url)
@@ -151,7 +155,7 @@ def kb_register(
         "notes": [
             "checks 中的 error 不阻塞注册，但首次索引前需要修复（例如缺少 index.md 或没有 Markdown 文档）",
             f"修改后调用 kb_reindex(kb_id='{kb_id}', full=true) 可立即重建索引",
-            "install_hooks 写的是本服务所在机器的仓库；HTTP 远程客户端请改用 kb_hooks_template 自行写入",
+            "新增知识库时已在服务所在机器安装 hook；若仓库在客户端机器（HTTP 远程调用），请改用 kb_hooks_template 在本地写入",
             "注册表按 YAML 重写，原有注释不会保留；建议提交版本库前先 review 变更",
         ],
     }

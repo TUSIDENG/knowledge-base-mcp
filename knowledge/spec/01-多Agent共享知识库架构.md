@@ -570,9 +570,9 @@ Worker 产出                提案队列                    归档
 | `kb_write_candidate` | `kb_id`, `target_path`, `content`, `reason`, `task_id` | `proposal_id` + 状态 | 产出沉淀 |
 | `kb_stat` | `kb_id`, `prefixes?` | 文档/分块/向量块统计、向量维度、`observed_rev/indexed_rev`、dirty 状态、队列数量、索引延迟、模型代次与最后错误 | 排查"文档明明有却搜不到" |
 | `kb_reindex` | `kb_id`, `ref=main`, `full=false` | `job_id` + `queued` 状态 | 异步手动修复索引 |
-| `kb_register` | `kb_id`, `repo?`, `knowledge_root?`, `source_type?`, `index_mode?`, `vector_enabled?`, `install_hooks?` 等 | `action` + 归一化配置 + `checks` + `hooks` | Agent 新增或调整知识库；只写 registry，可选同机装 hook |
+| `kb_register` | `kb_id`, `repo?`, `knowledge_root?`, `source_type?`, `index_mode?`, `vector_enabled?`, `install_hooks?` 等 | `action` + 归一化配置 + `checks` + `hooks` | Agent 新增或调整知识库；写 registry，新增时默认同机装 hook |
 
-**`kb_init_guide` 的安全边界：** 它只返回指导和可选校验结果，不创建目录、不写 registry、不安装 hook、不下载模型。返回内容按 `source_type` 区分独立库与项目内嵌库，包含 `knowledge/index.md`、front matter、registry 片段、CLI/Web 创建方式、首次索引和 MCP 接入步骤；`check=true` 时只读校验提供的 `repo`。实际变更由 CLI、Web 或显式的 `kb_register` 执行；`kb_register` 仅重写注册表文件，写入前做单库与整体校验，不创建目录；仅当 `install_hooks=true` 时才写入本机 `.git/hooks`（纯文件解析，不需要 git 命令），避免出现隐式副作用。
+**`kb_init_guide` 的安全边界：** 它只返回指导和可选校验结果，不创建目录、不写 registry、不安装 hook、不下载模型。返回内容按 `source_type` 区分独立库与项目内嵌库，包含 `knowledge/index.md`、front matter、registry 片段、CLI/Web 创建方式、首次索引和 MCP 接入步骤；`check=true` 时只读校验提供的 `repo`。实际变更由 CLI、Web 或显式的 `kb_register` 执行；`kb_register` 写入前做单库与整体校验，不创建目录；新增知识库时默认写入本机 `.git/hooks` 的 `post-commit` / `post-merge`（纯文件解析，不需要 git 命令），`install_hooks=false` 可跳过，更新已有知识库不重复安装。
 
 **`kb_search` 为什么要强制传 `kb_id` + `prefixes`（不给默认全局搜索）：**
 

@@ -57,8 +57,8 @@ Agent(codex/opencode/gemini) ──MCP──▶ KB Gateway ──▶ 存储
 
 - **KB Gateway**：单实例 MCP + Web 服务，当前 13 个工具，含 `kb_write_candidate` 提案入口与 4 个黑板工具
 - **初始化指导**：其他项目调用 `kb_init_guide` 即可获得目录、front matter、registry、首次索引与接入清单；工具本身不写文件
-- **知识库配置**：调用 `kb_register` 可新增或部分更新知识库（仓库目录、知识子目录、索引方式、读写策略、向量开关）；写入前做单库与整体校验，`install_hooks=true` 时可选同机安装 Git hooks。CLI `kb add` 与 MCP `kb_register` 共用同一注册入口与校验，默认值完全一致；`kb add` 仅用于新增，kb_id 重复会直接报错，repo 统一写回绝对路径
-- **Hook 模板**：远程客户端调用 `kb_hooks_template` 拿到渲染好的 `post-commit` / `post-merge` 内容与目标路径，由 Agent 以 LF 写入本地 `.git/hooks`；同机场景直接用 `kb_register(install_hooks=true)` 或 CLI，无需 git 命令即可安装
+- **知识库配置**：调用 `kb_register` 可新增或部分更新知识库（仓库目录、知识子目录、索引方式、读写策略、向量开关）；写入前做单库与整体校验。CLI `kb add`、Web 表单与 MCP `kb_register` 共用同一注册入口与校验，默认值完全一致；`kb add` 仅用于新增，kb_id 重复会直接报错，repo 统一写回绝对路径
+- **Hook 安装**：新增知识库时自动为仓库写入 `post-commit` / `post-merge`，三条入口（CLI / Web / MCP）行为一致；更新已有知识库不重复安装，需要重装时显式 `install_hooks=true`。仓库不在服务所在机器时改用 `kb_hooks_template` 拿到脚本内容，由 Agent 以 LF 写入本地 `.git/hooks`
 - **检索链路**：front matter 过滤 → 向量召回（每库可关闭）+ SQLite BM25 → RRF 融合 → 权威加权；向量关闭、未就绪或运行不可用时明确降级。`kb_search` / `kb_read` / `kb_reindex` 只服务配置的 `index_ref`，其他 ref 明确报错
 - **版本边界**：`serve_refs` 与 `allow_working_ref` 仅为预留配置，不启用多 ref 或 working 草稿；避免不同分支覆盖同一套索引
 - **图片/图表检索（P5）**：Markdown 中的架构图、ER 图会生成 caption 文本分块；配置 `vision_profile` 后使用本地 CLIP 双塔写入独立图片表 `kb_<kb_id>__img`，视觉依赖不可用时保留 caption 检索
@@ -116,64 +116,23 @@ knowledge-base-mcp/
 # 1. 基础安装（使用线上向量模型或内置占位模型；不安装本地机器学习依赖）
 uv sync
 
-# 2. 首次使用：复制本地注册表（含本机路径，不提交 Git）
-cp config/kb_registry.example.yaml config/kb_registry.yaml
-# PowerShell：Copy-Item config/kb_registry.example.yaml config/kb_registry.yaml
-
-# 3. 按需注册其他知识库（也可用 kb_init_guide 获取清单）
-#    与 MCP kb_register 同一套校验：repo 目录必须存在，非法 kb_id 直接报错；输出附 checks 提示
+# 2. 注册知识库（同一入口同时写入 post-commit / post-merge 通知 hook）
 uv run kb-gateway kb add --config config/kb_registry.yaml --id demo --source-type external --repo D:/code/kb-demo --knowledge-root knowledge
 
-# 4. 构建索引（默认增量；--full 忽略内容哈希全量重建）
-uv run kb-gateway reindex --config config/kb_registry.yaml --kb knowledge-base-mcp --full
-
-# 5. 查看索引状态与分区
-uv run kb-gateway list --config config/kb_registry.yaml --prefixes
-
-# 6. 启动 MCP + Web + watcher + 队列消费者（客户端连接 http://127.0.0.1:8787/mcp）
+# 3. 启动 MCP + Web + watcher + 队列消费者（客户端连接 http://127.0.0.1:8787/mcp）
 uv run kb-gateway serve --config config/kb_registry.yaml --transport streamable-http --host 127.0.0.1 --port 8787
 
-#   Web 索引状态：http://127.0.0.1:8787/
-#   Web 向量模型：http://127.0.0.1:8787/models
-#   本地模型点“启动”后会依次入队 runtime_install 与 model_download，状态和错误在页面轮询展示
-#   由客户端拉起进程时改用 --transport stdio；stdio 需要后台索引时追加 --watch
-
-# 7. 为内嵌 Git 仓库安装异步通知 hook（只通知，不阻塞提交）
-#    其他项目的 Agent 可改用 MCP 工具 kb_hooks_template 获取脚本后自行写入 .git/hooks
-uv run kb-gateway hooks install --config config/kb_registry.yaml --kb knowledge-base-mcp --url http://127.0.0.1:8787
-
-# 8. 查看持久化任务；失败任务用 jobs retry <job_id> 重试
-uv run kb-gateway jobs list --config config/kb_registry.yaml --kb knowledge-base-mcp
-
-# 以下 9-11 是实验性并行开发命令，不是知识库共享的必要步骤。
-# 该方向暂缓演进且未经完整测试，生产环境请勿使用。
-
-# 9. 为并行任务创建独立 worktree（默认分支 agent/<task>，目录 .worktrees/w-<task>）
-uv run kb-gateway worktree add --repo . --task w-t1
-
-# 10. 收集任务产物；默认 dry-run 检查冲突，--apply 才实际合并
-uv run kb-gateway artifact collect --config config/kb_registry.yaml --repo . --task w-t1 --run-id run-1
-uv run kb-gateway artifact merge --config config/kb_registry.yaml --repo . --task w-t1 --run-id run-1
-uv run kb-gateway artifact merge --config config/kb_registry.yaml --repo . --task w-t1 --run-id run-1 --apply
-
-# 11. 查看黑板条目与待仲裁冲突（写入/读取走 MCP 的 kb_blackboard_* 工具）
-uv run kb-gateway blackboard list --config config/kb_registry.yaml --run-id run-1
-
-# 仅当准备运行本地向量模型时才安装；纯线上模式不需要
+# 4. 需要本地向量 / 视觉 / OCR 模型时才安装，纯线上模式跳过
 uv sync --extra local-models
 ```
 
-Web“模型配置”页通过弹窗新增或编辑配置。切换到本地类型后，可从 `GET /api/models/inventory` 提供的已安装/推荐清单中选择模型并自动回填 ID、维度、revision 与用途（文本/视觉/OCR），也可保存后立即启动。本地模型库推荐 `BAAI/bge-m3`（文本）、`OFA-Sys/chinese-clip-vit-base-patch16`（视觉）和 OCR 模型；OCR 仓库名随下载源切换（HuggingFace 为 `SWHL/RapidOCR`，ModelScope 为 `RapidAI/RapidOCR`），且只下载运行所需的约 15MB onnx 子集，不会拉取 torch/paddle 等 400MB+ 的全量权重。下载任一模型时会先自动安装 `local-models` 运行库，再按全局下载设置拉取模型。
+首次使用先复制注册表模板（含本机路径，不提交 Git）：`cp config/kb_registry.example.yaml config/kb_registry.yaml`，PowerShell 用 `Copy-Item`。索引、任务、hook、worktree 等其余命令见 [常用命令](common-cli.md)。
 
-下载设置（`embedding.download`）支持 `source: huggingface|modelscope`、`hf_endpoint` 镜像地址、`modelscope_endpoint` 与 `proxy` 代理，可在页面“下载设置”区块修改。HuggingFace 走真实文件进度，ModelScope 走其公开文件接口逐文件流式下载，两者都展示百分比、已下载/总大小、速度和预计剩余时间。配置 OCR 模型后，架构图与截图中的文字会被提取并进入 caption 与文本分块，参与关键词与向量检索。
+**命令行**：`kb-gateway` 覆盖注册、索引、状态、任务与 hook，`uv run kb-gateway --help` 可查全部子命令。
 
-模型清单会跳过中断下载留下的空快照，选择最新的完整版本；已安装模型可通过页面“打开文件夹”或 `POST /api/models/open-folder` 打开实际缓存目录，接口只接受清单中已扫描到的模型，不能打开任意路径。
+**Web**：随 `serve` 启动，`/` 用于查看索引状态、新增/编辑知识库与审查提案，`/models` 用于管理线上/本地模型（下载源、安装与下载进度、打开模型目录）。
 
-`kb_search` 默认使用 `mode=hybrid`，向量与 BM25 经 RRF 融合。`vector_enabled=false` 时仍建立 SQLite 全文索引且不调用 Embedder，hybrid 自动降级为 BM25；向量补建未完成时返回 `vector_not_ready`。`kb_search` / `kb_read` 的可选 `ref` 目前只接受该库的 `index_ref`，`working:<task>` 和其他分支会明确报错。向量化默认使用 `type: builtin` 的离线哈希占位模型，仅用于冒烟，生产请配置 `online` 或 `local`。
-
-图片检索通过 `kb_search(modalities=["image"])` 启用；`modalities=["text","image"]` 会对两路结果做 RRF 融合。文本模型切换后，旧代次不会与新模型混用，检索明确降级为 `model_generation_changed`，直至对应库完成全量重建；视觉模型切换只重建图片表。图片未配置视觉模型或本地依赖未安装时，仍可通过 caption 走 BM25，并返回 `vision_disabled` / `vision_unavailable` 等降级原因。
-
-HTTP 服务默认启用 1 秒轮询 watcher、5 秒去抖和 15 分钟定时对账；Git 未提交修改只标记 `dirty/waiting_commit`，提交后由 hook 或对账入队。`doctor` 仍属后续增强项。
+无论走 CLI、Web 还是 MCP 接口，新增知识库都会同时为该仓库安装 hook；远程客户端的仓库不在服务所在机器时，改用 `kb_hooks_template` 取脚本自行写入本地 `.git/hooks`。
 
 最小可用配置：
 
