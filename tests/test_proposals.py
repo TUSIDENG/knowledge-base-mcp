@@ -235,7 +235,9 @@ def test_web_form_can_create_knowledge_base(context, tmp_path: Path) -> None:
         )
         assert response.status_code == 200
         assert "已保存" in response.text
-        assert response.headers.get("HX-Trigger") == "refresh, closeKbDialog"
+        trigger = response.headers.get("HX-Trigger") or ""
+        assert '"toast"' in trigger and '"level": "success"' in trigger
+        assert '"closeKbDialog": true' in trigger and '"refresh": true' in trigger
 
         reloaded = load_registry(ctx.file)
         assert reloaded.kb("docs2").display_name == "文档二"

@@ -4,6 +4,64 @@
 (function () {
   'use strict';
 
+  /** 提示浮层的默认展示时长（毫秒），到点自动淡出。 */
+  const TOAST_DURATION = 3000;
+
+  /**
+   * 显示一条浮层提示，默认 3 秒后自动消失。
+   *
+   * @param {string} message 提示文本。
+   * @param {'success'|'error'|'warning'|'info'} [level] 提示级别，决定配色。
+   */
+  function showToast(message, level) {
+    const container = document.getElementById('toast-container');
+    if (!container || !message) {
+      return;
+    }
+    const toast = document.createElement('div');
+    toast.className = 'toast toast-' + (level || 'info');
+    toast.setAttribute('role', level === 'error' ? 'alert' : 'status');
+    toast.textContent = message;
+    container.appendChild(toast);
+    window.requestAnimationFrame(function () {
+      toast.classList.add('toast-visible');
+    });
+    window.setTimeout(function () {
+      toast.classList.remove('toast-visible');
+      window.setTimeout(function () {
+        toast.remove();
+      }, 200);
+    }, TOAST_DURATION);
+  }
+
+  /**
+   * 从 HTMX 错误响应中提取可读信息：优先 JSON 的 error 字段，其次解析 HTML 片段文本。
+   *
+   * @param {XMLHttpRequest} xhr 失败的请求对象。
+   * @returns {string} 可直接展示的错误文本。
+   */
+  function responseMessage(xhr) {
+    if (!xhr) {
+      return '请求失败';
+    }
+    try {
+      const payload = JSON.parse(xhr.responseText);
+      if (payload && payload.error) {
+        return String(payload.error);
+      }
+    } catch (error) {
+      // 非 JSON 响应时回退到 HTML 文本或状态码。
+    }
+    if (xhr.responseText) {
+      const text = new window.DOMParser().parseFromString(xhr.responseText, 'text/html').body.textContent;
+      const trimmed = (text || '').trim();
+      if (trimmed) {
+        return trimmed;
+      }
+    }
+    return xhr.statusText || ('请求失败：' + xhr.status);
+  }
+
   /**
    * 把详情片段中的 unified diff 渲染为 diff2html 视图。
    * 页面首次加载和每次 HTMX 片段替换后都会执行。
@@ -31,26 +89,17 @@
   }
 
   /**
-   * 在页面顶部展示 HTMX 请求错误。
+   * 在页面顶部展示 HTMX 请求错误，并弹出失败提示。
    *
    * @param {CustomEvent} event htmx:responseError 事件。
    */
   function showError(event) {
+    const message = responseMessage(event.detail && event.detail.xhr);
     const box = document.getElementById('error');
-    if (!box) {
-      return;
+    if (box) {
+      box.textContent = message;
     }
-    const xhr = event.detail && event.detail.xhr;
-    let message = (xhr && xhr.statusText) || '请求失败';
-    try {
-      const payload = JSON.parse(xhr.responseText);
-      if (payload && payload.error) {
-        message = payload.error;
-      }
-    } catch (error) {
-      // 非 JSON 响应时保留状态文本。
-    }
-    box.textContent = message;
+    showToast(message, 'error');
   }
 
   /**
@@ -109,13 +158,14 @@
   }
 
   /**
-   * 执行模型管理写操作（POST JSON），成功后刷新表格并返回响应。
+   * 执行模型管理写操作（POST JSON），成功后刷新表格并弹出提示。
    *
    * @param {string} url 目标 API 路径。
    * @param {object} [body] 请求体对象。
+   * @param {string} [successMessage] 成功提示文案。
    * @returns {Promise<object|null>} 成功时返回响应，失败时返回 null。
    */
-  async function modelAction(url, body) {
+  async function modelAction(url, body, successMessage) {
     const box = modelErrorBox();
     try {
       const resp = await fetch(url, {
@@ -131,14 +181,19 @@
         payload = null;
       }
       if (!resp.ok) {
-        if (box) box.textContent = (payload && payload.error) || ('操作失败：' + resp.status);
+        const message = (payload && payload.error) || ('操作失败：' + resp.status);
+        if (box) box.textContent = message;
+        showToast(message, 'error');
         return null;
       }
       if (box) box.textContent = '';
       refreshModels();
+      showToast(successMessage || '操作成功', 'success');
       return payload || {};
     } catch (error) {
-      if (box) box.textContent = '网络错误：' + error;
+      const message = '网络错误：' + error;
+      if (box) box.textContent = message;
+      showToast(message, 'error');
       return null;
     }
   }
@@ -301,7 +356,7 @@
       modelAction('/api/models/open-folder', {
         model: openTrigger.dataset.model,
         revision: openTrigger.dataset.revision || null,
-      });
+      }, '已打开模型目录');
       return;
     }
     const configureTrigger = event.target.closest('[data-model-configure]');
@@ -321,7 +376,8 @@
       const url = postTrigger.getAttribute('data-model-post');
       const raw = postTrigger.getAttribute('data-body');
       const body = raw ? JSON.parse(raw) : undefined;
-      modelAction(url, body);
+      const message = postTrigger.getAttribute('data-toast-success') || '操作成功';
+      modelAction(url, body, message);
       return;
     }
     const editTrigger = event.target.closest('[data-model-edit]');
@@ -340,14 +396,18 @@
         .then(async function (resp) {
           if (!resp.ok) {
             const payload = await resp.json().catch(function () { return null; });
-            if (box) box.textContent = (payload && payload.error) || ('删除失败：' + resp.status);
+            const message = (payload && payload.error) || ('删除失败：' + resp.status);
+            if (box) box.textContent = message;
+            showToast(message, 'error');
             return;
           }
           if (box) box.textContent = '';
           refreshModels();
+          showToast('模型配置已删除', 'success');
         })
         .catch(function (error) {
           if (box) box.textContent = '网络错误：' + error;
+          showToast('网络错误：' + error, 'error');
         });
     }
   });
@@ -391,7 +451,7 @@
       new FormData(settingsForm).forEach(function (value, key) {
         payload[key] = String(value).trim();
       });
-      await modelAction('/api/models/settings', payload);
+      await modelAction('/api/models/settings', payload, '下载设置已保存');
       return;
     }
     const form = event.target.closest('#model-create-form');
@@ -410,13 +470,13 @@
     delete data.autostart;
     const submit = form.querySelector('button[type="submit"]');
     submit.disabled = true;
-    const saved = await modelAction('/api/models', data);
+    const saved = await modelAction('/api/models', data, '模型配置已保存');
     submit.disabled = false;
     if (!saved) return;
     document.getElementById('model-dialog').close();
     form.reset();
     if (autostart) {
-      await modelAction('/api/models/' + encodeURIComponent(data.profile_id) + '/start');
+      await modelAction('/api/models/' + encodeURIComponent(data.profile_id) + '/start', null, '模型加载任务已提交');
     }
   });
 
@@ -429,6 +489,7 @@
 
   window.refreshModels = refreshModels;
   window.modelAction = modelAction;
+  window.showToast = showToast;
 
   document.addEventListener('DOMContentLoaded', renderDiff);
   document.addEventListener('htmx:afterSwap', renderDiff);
@@ -439,5 +500,53 @@
     if (box) {
       box.textContent = '';
     }
+  });
+
+  /** 后端通过 HX-Trigger 触发的提示事件。 */
+  document.body.addEventListener('toast', function (event) {
+    const detail = event.detail;
+    if (typeof detail === 'string') {
+      showToast(detail, 'info');
+      return;
+    }
+    const payload = detail || {};
+    showToast(payload.message || '操作完成', payload.level || 'info');
+  });
+
+  /**
+   * 所有 HTMX 写操作默认弹成功提示；后端已带 toast 事件时不重复弹出。
+   */
+  document.body.addEventListener('htmx:afterRequest', function (event) {
+    const detail = event.detail || {};
+    if (!detail.successful || !detail.xhr) {
+      return;
+    }
+    const config = detail.requestConfig || {};
+    const verb = String(config.verb || config.method || '').toLowerCase();
+    if (['post', 'put', 'patch', 'delete'].indexOf(verb) === -1) {
+      return;
+    }
+    if ((detail.xhr.getResponseHeader('HX-Trigger') || '').indexOf('toast') !== -1) {
+      return;
+    }
+    const elt = detail.elt;
+    const message = (elt && elt.getAttribute && elt.getAttribute('data-toast-success')) || '操作成功';
+    showToast(message, 'success');
+  });
+
+  /** 网络层错误同样给出失败提示。 */
+  document.body.addEventListener('htmx:sendError', function () {
+    showToast('网络错误，请求未送达', 'error');
+  });
+
+  /** 重建或重试后立即刷新状态表与任务表，避免等下一次轮询。 */
+  document.body.addEventListener('refreshIndex', function () {
+    if (!window.htmx) {
+      return;
+    }
+    window.htmx.ajax('GET', '/partials/status', '#status');
+    const filter = document.getElementById('job-scope-filter');
+    const scope = filter && filter.value ? '?scope=' + encodeURIComponent(filter.value) : '';
+    window.htmx.ajax('GET', '/partials/jobs' + scope, '#jobs');
   });
 })();

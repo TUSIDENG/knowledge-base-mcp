@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import subprocess
@@ -413,5 +414,36 @@ def test_management_api_and_status_page(context_factory) -> None:
         store.mark_failed(job["job_id"], "api-test", "temporary")
         retried = client.post(f"/api/jobs/{job['job_id']}/retry")
         assert retried.status_code == 200 and retried.json()["status"] == "queued"
+    finally:
+        client.close()
+
+
+def test_web_reindex_reports_toast_instead_of_silent_dedupe(context_factory) -> None:
+    """增量重建即使被去重也要返回可读提示，避免点击按钮后没有任何反馈。"""
+    ctx, _repo, _ = context_factory(name="toast-repo")
+    client = TestClient(mcp.streamable_http_app())
+    try:
+        first = client.post("/partials/kbs/reindex/demo")
+        assert first.status_code == 200, first.text
+        payload = json.loads(first.headers["HX-Trigger"])
+        assert payload["refreshIndex"] is True
+        assert payload["toast"]["level"] == "success"
+        assert "已提交" in payload["toast"]["message"]
+
+        second = client.post("/partials/kbs/reindex/demo")
+        deduped = json.loads(second.headers["HX-Trigger"])["toast"]
+        assert deduped["level"] in {"info", "warning"}
+        assert deduped["message"]
+
+        # 该版本已索引完成且没有活动任务时，人工点击必须重新产生可见任务
+        store = AutomationStore(ctx.registry.storage.sqlite_path)
+        claimed = store.claim_next("toast-test")
+        store.mark_succeeded(claimed["job_id"], "toast-test", claimed["observed_rev"], {})
+        third = client.post("/partials/kbs/reindex/demo")
+        payload = json.loads(third.headers["HX-Trigger"])["toast"]
+        assert payload["level"] == "success"
+        queued = store.list_jobs(kb_id="demo")[0]
+        assert queued["status"] == "queued"
+        assert queued["job_id"] in client.get("/partials/jobs").text
     finally:
         client.close()

@@ -156,6 +156,7 @@ class AutomationStore:
         source: str = "manual",
         max_attempts: int = 3,
         content_fingerprint: str | None = None,
+        force: bool = False,
     ) -> dict[str, Any]:
         """幂等入队，并把未开始任务推进到最新观察版本。
 
@@ -167,6 +168,8 @@ class AutomationStore:
             source: 事件来源，如 watcher、git-object、manual。
             max_attempts: 包括首次执行在内的最大尝试次数。
             content_fingerprint: watcher 最近一次稳定的内容指纹。
+            force: 为真时忽略“该版本已索引完成”的短路，人工点击必须产生可观察的任务；
+                watcher / hook 等自动通知保持默认 False，避免重复入队。
 
         Returns:
             已创建或去重命中的任务；`deduplicated` 表明是否复用任务。
@@ -186,7 +189,7 @@ class AutomationStore:
                 """,
                 (observed_rev, content_fingerprint, stamp, kb_id, ref),
             )
-            if not full and observed_rev:
+            if not full and observed_rev and not force:
                 current = conn.execute(
                     "SELECT indexed_rev FROM automation_state WHERE kb_id = ? AND ref = ?",
                     (kb_id, ref),
@@ -752,7 +755,8 @@ class AutomationStore:
         with self._connection(write=True) as conn:
             self._ensure_state(conn, kb_id, ref, stamp)
             conn.execute(
-                "UPDATE automation_state SET last_reconciled_at = ?, updated_at = ? WHERE kb_id = ? AND ref = ?",
+                "UPDATE automation_state SET last_reconciled_at = ?, last_error = NULL, updated_at = ? "
+                "WHERE kb_id = ? AND ref = ?",
                 (stamp, stamp, kb_id, ref),
             )
 

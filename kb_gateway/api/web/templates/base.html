@@ -4,11 +4,11 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{% block title %}知识库网关{% endblock %}</title>
-  <link rel="stylesheet" href="/static/index.css">
+  <link rel="stylesheet" href="/static/index.css?v=2">
   <link rel="stylesheet" href="/static/vendor/diff2html.min.css">
   <script src="/static/vendor/htmx.min.js" defer></script>
   <script src="/static/vendor/diff2html.min.js" defer></script>
-  <script src="/static/app.js" defer></script>
+  <script src="/static/app.js?v=2" defer></script>
 </head>
 <body>
   <header class="topbar">
@@ -21,6 +21,7 @@
     </nav>
   </header>
   <div id="error"></div>
+  <div id="toast-container" class="toast-container" aria-live="polite"></div>
   <main>
     {% block content %}{% endblock %}
   </main>

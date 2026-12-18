@@ -176,6 +176,26 @@ def _render(request: Request, name: str, context: dict[str, Any], **kwargs: Any)
     return templates.TemplateResponse(request, name, context, **kwargs)
 
 
+def _toast_headers(message: str, level: str = "success", **events: bool) -> dict[str, str]:
+    """构造 HX-Trigger，让前端统一弹出提示，并可同时触发刷新事件。
+
+    前端 app.js 监听 ``toast``、``refreshIndex`` 等自定义事件；提示默认 3 秒后消失，
+    级别决定配色（success 绿、error 红、warning 黄、info 蓝）。
+
+    Args:
+        message: 提示文本。
+        level: 提示级别，success / error / warning / info。
+        **events: 额外需要触发的 HTMX 自定义事件名。
+
+    Returns:
+        可直接传给响应构造函数的 headers 字典。
+    """
+    payload: dict[str, Any] = {"toast": {"message": message, "level": level}}
+    payload.update(events)
+    # HTTP 头只接受 latin-1，中文必须转成 \uXXXX 转义，浏览器侧 JSON.parse 会还原。
+    return {"HX-Trigger": json.dumps(payload)}
+
+
 # ---------------------------------------------------------------------------
 # 索引状态与任务
 # ---------------------------------------------------------------------------
@@ -224,12 +244,16 @@ async def api_reindex(request: Request) -> Response:
         full = payload.get("full", False)
         if not isinstance(full, bool):
             raise ValueError("full 必须是布尔值")
+        force = payload.get("force", False)
+        if not isinstance(force, bool):
+            raise ValueError("force 必须是布尔值")
         job = automation.enqueue(
             request.path_params["kb_id"],
             ref=payload.get("ref"),
             full=full,
             observed_rev=payload.get("observed_rev"),
             source=str(payload.get("source") or "web"),
+            force=force,
         )
         return JSONResponse(job, status_code=202)
     except (KeyError, ValueError, FileNotFoundError, RuntimeError, json.JSONDecodeError) as exc:
@@ -427,10 +451,22 @@ async def partial_jobs(request: Request) -> Response:
 
 @mcp.custom_route("/partials/kbs/reindex/{kb_id}", methods=["POST"])
 async def partial_reindex(request: Request) -> Response:
-    """HTMX 触发增量重建后返回刷新后的状态表。"""
+    """HTMX 触发增量重建：异步入队后返回状态表，并用提示说明实际结果。"""
     try:
-        automation.enqueue(request.path_params["kb_id"], source="web")
-        return _render(request, "_status_table.html", {"kbs": tool.kb_list(load_registry())["knowledge_bases"]})
+        job = automation.enqueue(request.path_params["kb_id"], source="web", force=True)
+        status = str(job.get("status") or "")
+        if not job.get("job_id"):
+            message, level = "重建请求未生成任务，请查看服务日志", "error"
+        elif job.get("deduplicated"):
+            message, level = f"已有 {status} 状态的索引任务，已复用", "warning"
+        else:
+            message, level = f"已提交增量重建任务（{str(job['job_id'])[:8]}）", "success"
+        return _render(
+            request,
+            "_status_table.html",
+            {"kbs": tool.kb_list(load_registry())["knowledge_bases"]},
+            headers=_toast_headers(message, level, refreshIndex=True),
+        )
     except (KeyError, ValueError, FileNotFoundError, RuntimeError) as exc:
         return _fragment_error(exc)
 
@@ -439,9 +475,16 @@ async def partial_reindex(request: Request) -> Response:
 async def partial_job_retry(request: Request) -> Response:
     """HTMX 重试失败任务后返回刷新后的任务表，并沿用作用域筛选。"""
     try:
-        automation.retry(request.path_params["job_id"])
+        job = automation.retry(request.path_params["job_id"])
+        deduplicated = bool(job.get("deduplicated"))
+        message = "已有活动任务，已复用" if deduplicated else f"任务已重新入队（{str(job.get('job_id'))[:8]}）"
         scope = request.query_params.get("scope") or None
-        return _render(request, "_jobs_table.html", {"jobs": automation.jobs(limit=100, scope=scope), "scope": scope})
+        return _render(
+            request,
+            "_jobs_table.html",
+            {"jobs": automation.jobs(limit=100, scope=scope), "scope": scope},
+            headers=_toast_headers(message, "warning" if deduplicated else "success", refreshIndex=True),
+        )
     except (KeyError, ValueError, FileNotFoundError, RuntimeError) as exc:
         return _fragment_error(exc)
 
@@ -527,11 +570,12 @@ async def partial_kb_save(request: Request) -> Response:
             kb_id,
             {"repo": result["knowledge_base"]["repo"]},
         )
+        action = "创建" if result["action"] == "created" else "更新"
         return _render(
             request,
             "_kb_form.html",
             {"values": _form_values(), "mode": "create", "saved": True},
-            headers={"HX-Trigger": "refresh, closeKbDialog"},
+            headers=_toast_headers(f"知识库已{action}", "success", refresh=True, closeKbDialog=True),
         )
     except (KeyError, ValueError, FileNotFoundError, RuntimeError) as exc:
         values = _form_values()
@@ -587,7 +631,7 @@ async def partial_proposal_approve(request: Request) -> Response:
         elif result.get("index_job"):
             message += f"，索引任务 {result['index_job'].get('job_id') or '已就绪'}"
         data["message"] = message
-        return _render(request, "_proposal_detail.html", data)
+        return _render(request, "_proposal_detail.html", data, headers=_toast_headers(message, "success"))
     except (KeyError, ValueError, FileNotFoundError, RuntimeError) as exc:
         return _render_proposal_error(request, exc)
 
@@ -606,7 +650,12 @@ async def partial_proposal_reject(request: Request) -> Response:
         data = proposal_service.get_proposal(load_registry(), request.path_params["proposal_id"])
         data["can_review"] = False
         data["message"] = "已拒绝该提案"
-        return _render(request, "_proposal_detail.html", data)
+        return _render(
+            request,
+            "_proposal_detail.html",
+            data,
+            headers=_toast_headers("已拒绝该提案", "success"),
+        )
     except (KeyError, ValueError, FileNotFoundError, RuntimeError) as exc:
         return _render_proposal_error(request, exc)
 

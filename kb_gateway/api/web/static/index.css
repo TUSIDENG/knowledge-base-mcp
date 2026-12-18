@@ -425,3 +425,61 @@ dialog::backdrop {
 .model-runtime-cell small {
   overflow-wrap: anywhere;
 }
+
+/* 全局操作提示层：默认 3 秒后淡出，按成功/失败区分颜色 */
+.toast-container {
+  position: fixed;
+  top: 1rem;
+  right: 1rem;
+  z-index: 2000;
+  display: flex;
+  flex-direction: column;
+  gap: .5rem;
+  max-width: min(24rem, 90vw);
+  pointer-events: none;
+}
+
+.toast {
+  padding: .6rem .9rem;
+  border: 1px solid transparent;
+  border-radius: .4rem;
+  background: #fff;
+  color: #172033;
+  font-size: .875rem;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+  box-shadow: 0 8px 24px rgba(15, 23, 42, .18);
+  opacity: 0;
+  transform: translateY(-.4rem);
+  transition: opacity .18s ease, transform .18s ease;
+  pointer-events: auto;
+}
+
+.toast.toast-visible {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+.toast-success {
+  background: #dcfce7;
+  border-color: #86efac;
+  color: #166534;
+}
+
+.toast-error {
+  background: #fee2e2;
+  border-color: #fca5a5;
+  color: #991b1b;
+}
+
+.toast-warning {
+  background: #fef3c7;
+  border-color: #fcd34d;
+  color: #92400e;
+}
+
+.toast-info {
+  background: #dbeafe;
+  border-color: #93c5fd;
+  color: #1e40af;
+}

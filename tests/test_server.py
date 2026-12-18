@@ -72,10 +72,10 @@ def test_web_page_uses_templates_and_static(monkeypatch, tmp_path) -> None:
     try:
         page = client.get("/")
         assert page.status_code == 200
-        assert 'href="/static/index.css"' in page.text
+        assert 'href="/static/index.css?' in page.text
         assert 'src="/static/vendor/htmx.min.js"' in page.text
         assert 'src="/static/vendor/diff2html.min.js"' in page.text
-        assert 'src="/static/app.js"' in page.text
+        assert 'src="/static/app.js?' in page.text
         assert 'hx-get="/partials/status"' in page.text
 
         assert client.get("/static/index.css").status_code == 200

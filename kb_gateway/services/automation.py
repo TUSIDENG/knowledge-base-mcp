@@ -296,6 +296,7 @@ class AutomationService:
         full: bool = False,
         observed_rev: str | None = None,
         source: str = "manual",
+        force: bool = False,
     ) -> dict[str, Any]:
         """异步入队并唤醒 worker，适用于 HTTP 与 MCP 手动操作。
 
@@ -305,6 +306,7 @@ class AutomationService:
             full: 是否全量重建。
             observed_rev: 可选观察版本。
             source: 任务来源。
+            force: 为真时即使该版本已索引也重新入队，保证人工操作有可见任务。
 
         Returns:
             新任务或去重命中的任务。
@@ -326,6 +328,7 @@ class AutomationService:
             source=source,
             max_attempts=self.max_attempts,
             content_fingerprint=fingerprint,
+            force=force,
         )
         self._wake_event.set()
         return job
