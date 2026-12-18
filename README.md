@@ -177,7 +177,7 @@ knowledge_bases:
 | wheel（首选） | `uv build` → `uv tool install dist/kb_gateway-*.whl` | 三平台通用，目标机需有 uv |
 | 二进制 | `uv run --no-project python packaging/build.py` | `dist/kb-gateway-<版本>-<平台>.zip`（Windows）/ `.tar.gz`（macOS/Linux） |
 
-- 二进制用 **PyInstaller onedir** 构建（[packaging/kb-gateway.spec](packaging/kb-gateway.spec)），必须在目标系统上构建，不能交叉编译；CI 见 [.github/workflows/release.yml](.github/workflows/release.yml)，推送 `v*` tag 触发 windows-x64 / macos-arm64 / macos-x64 / linux-x64 四平台矩阵，产物与 SHA256 一起发布到 GitHub Release。
+- 二进制用 **PyInstaller onedir** 构建（[packaging/kb-gateway.spec](packaging/kb-gateway.spec)），必须在目标系统上构建，不能交叉编译；CI 见 [.github/workflows/release.yml](.github/workflows/release.yml)，推送 `v*` tag 触发 windows-x64 / macos-arm64 / macos-x64 / linux-x64 四平台矩阵，产物与 SHA256 一起发布到 GitHub Release。发版时 tag 必须与 `pyproject.toml` 的 `version` 一致（`v0.2.0` 对应 `0.2.0`），CI 会先校验再构建。
 - 同一解压目录产出两个程序：
   - **`kb-gateway`**：命令行版，保留全部子命令与 stdio 传输，供 MCP 客户端拉起；
   - **`kb-gateway-desktop`**：桌面控制台，双击打开窗口，无需命令行。

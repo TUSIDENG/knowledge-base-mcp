@@ -69,7 +69,7 @@ version: 1.1
 从本地构建产物安装时，将示例版本替换为实际版本：
 
 ```powershell
-uv tool install dist/kb_gateway-0.1.0-py3-none-any.whl
+uv tool install dist/kb_gateway-0.2.0-py3-none-any.whl
 kb-gateway --help
 ```
 
@@ -300,16 +300,26 @@ PyInstaller **不能交叉编译**，Windows、macOS 和 Linux 必须分别在�
 
 仓库的 `.github/workflows/release.yml` 在推送 `v*` 标签时构建 windows-x64、macos-arm64、macos-x64 和 linux-x64 产物并上传到 GitHub Release。该工作流目前**不发布 PyPI**。
 
+发版前先确认工作区干净，再推主分支和标签：
+
+```powershell
+git tag -a v0.2.0 -m "v0.2.0"
+git push origin main
+git push origin v0.2.0
+```
+
+`verify-version` 这一步会比对标签去掉 `v` 前缀后的值与 `pyproject.toml` 的 `version`，不一致时直接终止，不会产出错版本产物；手动 `workflow_dispatch` 触发时跳过该步，只跑构建。
+
 ## 6. 未来发布到 PyPI
 
 PyPI 允许只上传 wheel，但正式发布建议同时上传 wheel 与 sdist：wheel 提供直接安装体验，sdist 保留源码审计和下游构建入口。
 
-以下示例以 `0.1.0` 为例，执行前替换为实际版本，并确认文件确实存在：
+以下示例以 `0.2.0` 为例，执行前替换为实际版本，并确认文件确实存在：
 
 ```powershell
 uv build --out-dir dist
-uvx twine check dist/kb_gateway-0.1.0-py3-none-any.whl dist/kb_gateway-0.1.0.tar.gz
-uvx twine upload dist/kb_gateway-0.1.0-py3-none-any.whl dist/kb_gateway-0.1.0.tar.gz
+uvx twine check dist/kb_gateway-0.2.0-py3-none-any.whl dist/kb_gateway-0.2.0.tar.gz
+uvx twine upload dist/kb_gateway-0.2.0-py3-none-any.whl dist/kb_gateway-0.2.0.tar.gz
 ```
 
 上传使用 PyPI API Token：用户名是 `__token__`，密码是以 `pypi-` 开头的 Token。不要把 Token 写入 `pyproject.toml`、脚本、文档或 Git。
@@ -331,7 +341,7 @@ uvx twine upload dist/kb_gateway-0.1.0-py3-none-any.whl dist/kb_gateway-0.1.0.ta
 - [ ] GitHub Release 只接收平台压缩包和对应 SHA256。
 - [ ] PyPI 只接收 wheel 与 sdist，且 `twine check` 通过。
 - [ ] 未混入真实注册表、密钥、旧版本或无关构建产物。
-- [ ] 发布标签、项目版本和压缩包版本一致。
+- [ ] 发布标签、项目版本和压缩包版本一致（`verify-version` 会在 CI 中强制校验标签与 `pyproject.toml`）。
 
 ## 8. 常见问题
 

@@ -6,7 +6,7 @@ from typing import Any
 
 from mcp.server.mcpserver import MCPServer
 
-from .. import tool
+from .. import __version__, tool
 from ..config import load_registry
 from ..services.automation import AutomationService
 
@@ -26,7 +26,7 @@ INSTRUCTIONS = (
     "子代理通过 kb_blackboard_lease / write / read / inspect 交换数据，产物用 artifact collect/merge 处理。"
 )
 
-mcp = MCPServer("kb-gateway", version="0.1.0", instructions=INSTRUCTIONS)
+mcp = MCPServer("kb-gateway", version=__version__, instructions=INSTRUCTIONS)
 automation = AutomationService()
 
 
