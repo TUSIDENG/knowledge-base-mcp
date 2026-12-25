@@ -88,6 +88,34 @@ def test_default_config_path_honors_env(monkeypatch, tmp_path) -> None:
     assert desktop.default_config_path() == target
 
 
+def test_default_config_path_falls_back_when_app_dir_readonly(monkeypatch, tmp_path) -> None:
+    """程序目录不可写时退回用户目录，避免启动即报权限错误。"""
+    from pathlib import Path
+
+    from kb_gateway.config import registry as registry_module
+
+    monkeypatch.delenv("KB_CONFIG", raising=False)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path / "home"))
+    monkeypatch.setattr(desktop, "app_dir", lambda: tmp_path / "app")
+    monkeypatch.setattr(registry_module, "DEFAULT_REGISTRY", tmp_path / "app" / "config" / "kb_registry.yaml")
+    monkeypatch.setattr(registry_module, "is_writable", lambda path: False)
+
+    expected = tmp_path / "home" / ".kb-gateway" / "config" / "kb_registry.yaml"
+    assert desktop.default_config_path() == expected
+    assert registry_module.registry_file() == expected
+
+
+def test_is_writable_rejects_missing_parent_of_protected_dir(tmp_path) -> None:
+    """可写探测：普通目录为真，无法创建的位置为假。"""
+    from kb_gateway.config.models import is_writable
+
+    assert is_writable(tmp_path / "data") is True
+    blocked = tmp_path / "file"
+    blocked.write_text("", encoding="utf-8")
+    assert is_writable(blocked / "nested") is False
+
+
 def test_preferred_config_round_trip(monkeypatch, tmp_path) -> None:
     """桌面选择过的注册表路径会被记住。"""
     monkeypatch.setenv("KB_STATE_DIR", str(tmp_path / "state"))

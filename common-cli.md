@@ -2,7 +2,7 @@
 
 `kb-gateway` 的常用命令清单。[README](README.md) 只保留最小启动步骤，其余命令集中在这里。
 
-所有子命令都接受 `--config`（默认取 `KB_CONFIG`，再默认 `~/.kb-gateway/kb_registry.yaml`）。下文示例统一写 `--config config/kb_registry.yaml`；已通过 `KB_CONFIG` 指定时可直接省略。
+所有子命令都接受 `--config`（默认取 `KB_CONFIG`，再默认程序目录下的 `config/kb_registry.yaml`）。下文示例统一写 `--config config/kb_registry.yaml`；已通过 `KB_CONFIG` 指定时可直接省略。
 
 ## 安装
 

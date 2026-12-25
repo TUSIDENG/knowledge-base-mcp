@@ -42,8 +42,8 @@ embedding:
       dim: 3072
       batch_size: 32
 storage:
-  lancedb_path: ~/.kb-gateway/data/lance
-  sqlite_path: ~/.kb-gateway/data/meta.db
+  lancedb_path: ../.kb-data/lance
+  sqlite_path: ../.kb-data/meta.db
 knowledge_bases:
   - kb_id: order-platform
     source_type: external
@@ -62,7 +62,7 @@ knowledge_bases:
         authority: contract
         write: proposal_only""",
     "claude_mcp": """claude mcp add kb-gateway \\
-  --env KB_CONFIG=$HOME/.kb-gateway/kb_registry.yaml \\
+  --env KB_CONFIG=/absolute/path/to/kb-gateway/config/kb_registry.yaml \\
   -- kb-gateway serve --transport stdio""",
     "opencode_mcp": """{
   "$schema": "https://opencode.ai/config.json",
@@ -71,7 +71,7 @@ knowledge_bases:
       "type": "local",
       "command": ["kb-gateway", "serve", "--transport", "stdio"],
       "environment": {
-        "KB_CONFIG": "~/.kb-gateway/kb_registry.yaml"
+        "KB_CONFIG": "/absolute/path/to/kb-gateway/config/kb_registry.yaml"
       }
     }
   }
@@ -109,7 +109,8 @@ _GUIDE = """# 初始化共享知识库
 
 ## 3. 注册知识库
 
-写入 `~/.kb-gateway/kb_registry.yaml`（或用 `KB_CONFIG` 指向别处）：
+写入程序目录下的 `config/kb_registry.yaml`（源码运行为仓库根，打包运行为可执行文件同级；
+也可用 `KB_CONFIG` 指向别处）：
 
 {registry}
 

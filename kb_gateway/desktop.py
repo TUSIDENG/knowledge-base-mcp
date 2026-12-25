@@ -19,7 +19,8 @@ import urllib.request
 from pathlib import Path
 from tkinter import messagebox, ttk
 from typing import Any, Callable
-from urllib.parse import quote
+
+from .config import app_dir, default_registry
 
 APP_NAME = "KB Gateway 控制台"
 DEFAULT_HOST = "127.0.0.1"
@@ -38,24 +39,24 @@ def state_dir() -> Path:
 
 
 def default_config_path() -> Path:
-    """推断注册表路径：``KB_CONFIG`` → 用户目录 → 程序旁边的 config 目录。
+    """推断注册表路径：``KB_CONFIG`` → 程序目录 → 当前目录 → 可写默认位置。
+
+    默认落在程序所在目录的 ``config/kb_registry.yaml``；程序目录不可写（例如
+    装进 Program Files 又未提权）时退回用户目录，避免启动即报权限错误。
 
     Returns:
-        最可能存在的注册表路径；都不存在时返回用户目录下的默认位置。
+        最可能存在的注册表路径；都不存在时返回可写的默认位置。
     """
     env = os.environ.get("KB_CONFIG")
     if env:
         return Path(env).expanduser()
-    home_config = Path.home() / ".kb-gateway" / "kb_registry.yaml"
-    if home_config.exists():
-        return home_config
-    candidates = [Path.cwd() / "config" / "kb_registry.yaml"]
-    if getattr(sys, "frozen", False):
-        candidates.append(Path(sys.executable).resolve().parent / "config" / "kb_registry.yaml")
-    for candidate in candidates:
-        if candidate.exists():
-            return candidate
-    return home_config
+    app_config = app_dir() / "config" / "kb_registry.yaml"
+    if app_config.exists():
+        return app_config
+    cwd_config = Path.cwd() / "config" / "kb_registry.yaml"
+    if cwd_config.exists():
+        return cwd_config
+    return default_registry()
 
 
 def _settings_path() -> Path:
@@ -82,7 +83,7 @@ def load_preferred_config() -> Path:
 
 
 def ensure_registry(path: Path) -> tuple[Path, bool]:
-    """确保注册表存在；缺失时在用户目录生成模板。
+    """确保注册表存在；缺失时按给定路径（默认程序目录）生成模板。
 
     Args:
         path: 期望使用的注册表路径。
@@ -432,7 +433,7 @@ def disable_autostart() -> str:
 
 
 class DesktopApp:
-    """tkinter 主窗口：状态灯、启停按钮、自启开关、知识库表格与日志。"""
+    """tkinter 主窗口：状态灯、启停按钮、自启开关、仓库集成与操作日志。"""
 
     def __init__(self, root: tk.Tk, controller: ServiceController) -> None:
         self.root = root
@@ -487,23 +488,6 @@ class DesktopApp:
         self.kb_box.pack(side="left")
         ttk.Button(options, text="安装 Git hooks", command=self._install_hooks).pack(side="left", padx=8)
 
-        table = ttk.LabelFrame(self.root, text="知识库索引状态（每 3 秒刷新）", padding=(8, 6))
-        table.pack(fill="both", expand=True, padx=16, pady=(0, 8))
-        columns = ("kb", "status", "docs", "chunks", "rev", "dirty")
-        self.tree = ttk.Treeview(table, columns=columns, show="headings", height=8)
-        headings = {
-            "kb": ("知识库", 170),
-            "status": ("状态", 90),
-            "docs": ("文档", 60),
-            "chunks": ("分块", 70),
-            "rev": ("索引版本", 150),
-            "dirty": ("未提交", 120),
-        }
-        for key, (title, width) in headings.items():
-            self.tree.heading(key, text=title)
-            self.tree.column(key, width=width, anchor="w")
-        self.tree.pack(fill="both", expand=True)
-
         log_frame = ttk.LabelFrame(self.root, text="操作日志", padding=(8, 6))
         log_frame.pack(fill="both", expand=True, padx=16, pady=(0, 12))
         self.log_text = tk.Text(log_frame, height=7, state="disabled", wrap="word")
@@ -524,7 +508,7 @@ class DesktopApp:
     def _load_kb_ids(self) -> None:
         """从注册表读取知识库列表，供状态查询与 hooks 安装使用。"""
         try:
-            from .registry import load_registry
+            from .config import load_registry
 
             ctx = load_registry(self.controller.config)
             self._kb_ids = [kb.kb_id for kb in ctx.registry.knowledge_bases]
@@ -696,7 +680,7 @@ class DesktopApp:
         self.autostart_var.set(f"登录自启：{'已启用' if enabled else '未启用'}")
 
     def refresh(self, schedule: bool = True) -> None:
-        """刷新服务状态与知识库表格。
+        """刷新服务状态与自启状态。
 
         Args:
             schedule: 为真时再安排下一次刷新，避免操作后手动刷新造成定时器叠加。
@@ -712,43 +696,10 @@ class DesktopApp:
             self.start_button.configure(state="disabled" if running or self._busy else "normal")
             self.stop_button.configure(state="normal" if running and not self._busy else "disabled")
             self._update_autostart()
-            self._refresh_rows(running)
         except Exception as exc:  # noqa: BLE001 - 刷新失败不应终止窗口
             self._log(f"刷新状态失败：{exc}")
         if schedule:
             self.root.after(3000, self.refresh)
-
-    def _refresh_rows(self, running: bool) -> None:
-        """更新知识库表格内容。
-
-        Args:
-            running: 服务是否可用；不可用时只展示占位状态。
-        """
-        for item in self.tree.get_children():
-            self.tree.delete(item)
-        if not self._kb_ids:
-            return
-        for kb_id in self._kb_ids:
-            if not running:
-                self.tree.insert("", "end", values=(kb_id, "未启动", "-", "-", "-", "-"))
-                continue
-            data = _get_json(f"{self.controller.base_url}/api/kbs/{quote(kb_id)}/index-status")
-            if not data:
-                self.tree.insert("", "end", values=(kb_id, "读取失败", "-", "-", "-", "-"))
-                continue
-            rev = str(data.get("indexed_rev") or "-")
-            self.tree.insert(
-                "",
-                "end",
-                values=(
-                    kb_id,
-                    data.get("status", "-"),
-                    data.get("doc_count", "-"),
-                    data.get("chunk_count", "-"),
-                    rev[:12],
-                    "是" if data.get("waiting_commit") else "否",
-                ),
-            )
 
     def _on_close(self) -> None:
         """关闭窗口但保留后台服务，符合常驻服务的使用方式。"""
@@ -768,7 +719,7 @@ def main(argv: list[str] | None = None) -> int:
 
     parser = argparse.ArgumentParser(prog="kb-gateway-desktop", description="KB Gateway 桌面控制台")
     parser.add_argument("--autostart", action="store_true", help="登录自启模式：窗口启动后自动启动服务")
-    parser.add_argument("--config", help="注册表路径，默认 KB_CONFIG 或 ~/.kb-gateway/kb_registry.yaml")
+    parser.add_argument("--config", help="注册表路径，默认 KB_CONFIG 或程序目录下的 config/kb_registry.yaml")
     parser.add_argument("--port", type=int, default=DEFAULT_PORT, help="服务端口，默认 8787")
     parser.add_argument("--no-start", action="store_true", help="自启模式下不自动启动服务，仅打开窗口")
     args = parser.parse_args(argv)

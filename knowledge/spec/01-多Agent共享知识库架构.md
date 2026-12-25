@@ -191,7 +191,7 @@ related: [spec/02-Branch与Worktree与内嵌知识库.md, decisions/adr-003-向�
 注册表只登记"仓库级"信息，分类交给目录规则，新增目录不需要改配置。
 
 ```yaml
-# ~/.kb-gateway/kb_registry.yaml
+# <程序目录>/config/kb_registry.yaml
 version: 1
 
 embedding:
@@ -228,10 +228,10 @@ embedding:
       batch_size: 8
 
 storage:
-  lancedb_path: ~/.kb-gateway/data/lance
-  sqlite_path: ~/.kb-gateway/data/meta.db
-  blackboard_path: ~/.kb-gateway/data/blackboard.db
-  model_cache_path: ~/.kb-gateway/models  # 本地下载只能落在该目录内
+  lancedb_path: ../.kb-data/lance            # 相对注册表所在目录，即程序目录下
+  sqlite_path: ../.kb-data/meta.db
+  blackboard_path: ../.kb-data/blackboard.db
+  model_cache_path: ../.kb-data/models  # 本地下载只能落在该目录内
 
 knowledge_bases:
   # ---------- 唯一一个"标准性资产"仓库 ----------
@@ -1080,7 +1080,7 @@ grants:
 ```bash
 # 1. 基础安装（适用于线上模型，不安装 torch/transformers 等本地运行时）
 uv sync
-uv run kb-gateway init --config ~/.kb-gateway/kb_registry.yaml
+uv run kb-gateway init --config config/kb_registry.yaml
 
 # 2. 建唯一的"标准性资产"仓库（也可在 Web 新增）
 mkdir -p D:/code/kb-standards/{standards,cross-system}

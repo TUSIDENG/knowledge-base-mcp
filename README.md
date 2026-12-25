@@ -181,11 +181,12 @@ knowledge_bases:
 - 同一解压目录产出两个程序：
   - **`kb-gateway`**：命令行版，保留全部子命令与 stdio 传输，供 MCP 客户端拉起；
   - **`kb-gateway-desktop`**：桌面控制台，双击打开窗口，无需命令行。
-- 桌面版提供：查看服务状态与各知识库索引信息、启动/停止 MCP 服务、浏览器打开 Web 面板、启用/取消登录自启、选择或生成注册表、安装 Git hooks。关闭窗口不会停止后台服务，只有点“停止 MCP 服务”才会结束进程；Web 面板由服务提供，随服务启停。首次启动若找不到注册表，会自动在 `~/.kb-gateway/kb_registry.yaml` 生成模板，并在日志中提示补充 `knowledge_bases`。
-- 注册表默认放用户目录（`~/.kb-gateway/kb_registry.yaml`）：安装目录可能只读，升级或覆盖解压也不会丢失配置。若程序目录或当前目录已存在 `config/kb_registry.yaml`，桌面版会优先复用它，但你手动选择的路径会被记住。
+- 桌面版提供：查看服务状态、启动/停止 MCP 服务、浏览器打开 Web 面板、启用/取消登录自启、选择或生成注册表、安装 Git hooks；知识库索引状态（文档数、分块数、索引版本、未提交路径、任务队列）统一在 Web 面板查看。关闭窗口不会停止后台服务，只有点“停止 MCP 服务”才会结束进程；Web 面板由服务提供，随服务启停。首次启动若找不到注册表，会自动在程序目录的 `config/kb_registry.yaml` 生成模板，并在日志中提示补充 `knowledge_bases`。
+- 注册表默认放程序目录（<程序目录>/config/kb_registry.yaml：源码运行为仓库根，打包运行为可执行文件同级）：索引数据与本地模型随之落在程序目录下，避免系统盘用户目录被占满。程序目录不可写时（例如装进 Program Files 且未提权）会自动退回 `~/.kb-gateway/kb_registry.yaml`，已有该文件则直接复用，数据落在 `~/.kb-gateway/.kb-data/`；也可以手动指定路径，桌面版会记住你的选择。
+- 不申请管理员权限也能用：服务启动与索引前会校验 `storage` 目录是否可写，不可写时直接报“目录不可写”而不是等写入时才失败。
 - 登录自启按当前用户安装：Windows 写入 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`，macOS 写入 `~/Library/LaunchAgents`，Linux 写入 `~/.config/autostart`。自启模式会打开窗口并自动启动服务。
 - 冻结版不含本地向量模型：`embedding` profile 只能用 `builtin` 或 `online`；需要 `local` 请改用 wheel 安装版。
-- 配置与数据都在包外：注册表走 `--config` / `KB_CONFIG`（默认 `~/.kb-gateway/kb_registry.yaml`），索引数据默认 `~/.kb-gateway/data`，桌面版 PID 与日志在 `~/.kb-gateway/desktop`。
+- 配置与数据都在包外：注册表走 `--config` / `KB_CONFIG`（默认程序目录下的 `config/kb_registry.yaml`，程序目录不可写时退回 `~/.kb-gateway/kb_registry.yaml`），索引数据默认程序目录下的 `.kb-data/`，桌面版 PID 与日志在 `~/.kb-gateway/desktop`。
 - 体积主要来自 LanceDB 原生扩展与 pyarrow，解压后约 350–450 MB 属正常；Linux 产物要求 glibc ≥ 2.35（由构建机决定），macOS 未签名产物首次运行需 `xattr -dr com.apple.quarantine`。构建环境缺少 tkinter 时自动跳过桌面版，仅产出行命令版。
 
 ---

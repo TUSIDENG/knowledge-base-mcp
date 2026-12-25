@@ -119,7 +119,7 @@ wheel 和二进制安装均可使用内置模板初始化：
 kb-gateway init
 ```
 
-默认生成 `~/.kb-gateway/kb_registry.yaml`。已有文件时命令会拒绝覆盖；`--force` 会覆盖现有注册表，使用前必须确认不再需要原配置。
+默认生成程序目录下的 `config/kb_registry.yaml`（源码运行为仓库根，打包运行为可执行文件同级）；程序目录不可写时退回 `~/.kb-gateway/kb_registry.yaml`，不需要管理员权限。已有文件时命令会拒绝覆盖；`--force` 会覆盖现有注册表，使用前必须确认不再需要原配置。
 
 也可以显式指定路径：
 
@@ -152,14 +152,14 @@ kb-gateway serve --transport streamable-http --host 127.0.0.1 --port 8787
 
 使用二进制时，把上述命令中的 `kb-gateway` 换成解压目录内的可执行文件路径。
 
-桌面版提供注册表选择、服务启停、Web 面板入口、索引状态查看、Git hooks 安装和登录自启。关闭桌面窗口不会自动停止已启动的 MCP 服务；需要停止时使用桌面版的“停止 MCP 服务”。
+桌面版提供注册表选择、服务启停、Web 面板入口、Git hooks 安装和登录自启；各知识库的索引状态（文档数、分块数、索引版本、未提交路径、任务队列）在 Web 面板查看。关闭桌面窗口不会自动停止已启动的 MCP 服务；需要停止时使用桌面版的“停止 MCP 服务”。
 
 ### 3.3 配置与数据位置
 
 | 项目 | 默认位置或来源 |
 |---|---|
-| 注册表 | `KB_CONFIG`、`--config`，否则为 `~/.kb-gateway/kb_registry.yaml` |
-| LanceDB 与 SQLite | 注册表 `storage` 配置；内置模板使用 `~/.kb-gateway/data/` |
+| 注册表 | `KB_CONFIG`、`--config`，否则为程序目录下的 `config/kb_registry.yaml`；程序目录不可写时退回 `~/.kb-gateway/kb_registry.yaml` |
+| LanceDB 与 SQLite | 注册表 `storage` 配置；内置模板使用程序目录下的 `.kb-data/`（退回用户目录时为 `~/.kb-gateway/.kb-data/`） |
 | 桌面版 PID 与日志 | `~/.kb-gateway/desktop/` |
 | 线上向量模型密钥 | 注册表 `secret_ref` 指向的环境变量，例如 `KB_EMBEDDING_KEY` |
 
@@ -211,15 +211,15 @@ uv tool install --force dist/kb_gateway-0.1.1-py3-none-any.whl
 uv tool uninstall kb-gateway
 ```
 
-卸载工具不会自动删除 `~/.kb-gateway/` 下的注册表、索引和日志；是否保留由用户决定。
+卸载工具不会自动删除程序目录下的注册表、`.kb-data/` 索引数据，以及 `~/.kb-gateway/desktop/` 下的日志；是否保留由用户决定。
 
 ### 4.2 二进制
 
 1. 在桌面版停止 MCP 服务，或结束正在运行的相关进程。
 2. 备份注册表等个人配置。
 3. 下载并完整解压新版本，使用新目录替换旧程序目录。
-4. 保留原目录中的个人配置时需谨慎核对路径；推荐继续使用用户目录下的外部配置。
-5. 删除程序目录不代表删除 `~/.kb-gateway/` 中的数据。
+4. 保留原目录中的个人配置时需谨慎核对路径；注册表与索引数据默认就在程序目录（`config/` 与 `.kb-data/`），换目录前请连同它们一起迁移，或改用 `KB_CONFIG` 指向外部配置。
+5. 删除程序目录前先备份 `config/kb_registry.yaml` 与 `.kb-data/`，桌面版日志仍在 `~/.kb-gateway/desktop/`。
 
 ### 4.3 源码
 

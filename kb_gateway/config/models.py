@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import tempfile
 from pathlib import Path
 from typing import Literal
 
@@ -145,6 +146,29 @@ class EmbeddingConfig(BaseModel):
         raise ValueError(f"ocr_profile 不存在：{self.ocr_profile}")
 
 
+def is_writable(path: Path | str) -> bool:
+    """探测目录是否可写：按需创建目录并写一个临时文件，不触碰已有内容。
+
+    Windows 下 ``os.access`` 不可靠，因此用真实的创建+写入来判定；临时文件用
+    ``tempfile`` 生成唯一名字，多线程并发探测时不会互相占用。程序目录被装到
+    Program Files 等受保护位置时，普通用户在此返回 False。
+
+    Args:
+        path: 待探测的目录。
+
+    Returns:
+        可写返回 True；权限不足或磁盘异常返回 False。
+    """
+    target = Path(path)
+    try:
+        target.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryFile(dir=target):
+            pass
+        return True
+    except OSError:
+        return False
+
+
 class StorageConfig(BaseModel):
     lancedb_path: str = ""
     sqlite_path: str = ""
@@ -256,5 +280,18 @@ class Registry(BaseModel):
         raise KeyError(f"未知 kb_id：{kb_id}（已注册：{known}）")
 
     def require_storage(self) -> None:
+        """校验存储路径已配置且所在目录可写，避免后续写入时才暴露权限问题。
+
+        Raises:
+            ValueError: 缺少 ``lancedb_path`` 或 ``sqlite_path``。
+            PermissionError: 存储目录无法创建或写入，通常是程序目录只读。
+        """
         if not self.storage.lancedb_path or not self.storage.sqlite_path:
             raise ValueError("registry.storage 必须配置 lancedb_path 与 sqlite_path")
+        for label in ("lancedb_path", "sqlite_path"):
+            parent = Path(getattr(self.storage, label)).parent
+            if not is_writable(parent):
+                raise PermissionError(
+                    f"{label} 所在目录不可写：{parent}；"
+                    "程序目录只读时请把注册表或 storage 改到可写路径（见 README）"
+                )

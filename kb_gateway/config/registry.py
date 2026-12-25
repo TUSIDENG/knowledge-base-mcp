@@ -3,13 +3,61 @@
 from __future__ import annotations
 
 import os
+import sys
 from pathlib import Path
 
 import yaml
 
-from .models import KnowledgeBase, PrefixRule, Registry
+from .models import KnowledgeBase, PrefixRule, Registry, is_writable
 
-DEFAULT_REGISTRY = Path.home() / ".kb-gateway" / "kb_registry.yaml"
+
+def app_dir() -> Path:
+    """返回当前应用程序所在目录，作为注册表与本地数据的默认根目录。
+
+    打包运行（PyInstaller）取可执行文件所在目录；源码运行取仓库根目录（含
+    ``pyproject.toml``）；以 wheel 安装到 site-packages 时退化为当前工作目录，
+    避免把配置写进依赖目录。默认落在程序目录而非用户目录，可避免系统盘被
+    索引数据与本地模型占满。
+
+    Returns:
+        应用程序目录的绝对路径。
+    """
+    if getattr(sys, "frozen", False):
+        return Path(sys.executable).resolve().parent
+    root = Path(__file__).resolve().parents[2]
+    if (root / "pyproject.toml").is_file():
+        return root
+    return Path.cwd()
+
+
+DEFAULT_REGISTRY = app_dir() / "config" / "kb_registry.yaml"
+
+
+def default_registry() -> Path:
+    """返回默认注册表路径：优先程序目录，不可写时退回用户目录。
+
+    程序目录（打包为可执行文件同级，源码为仓库根）通常与数据盘同盘，可避免
+    系统盘被索引数据占满；但装到 Program Files 等受保护目录且未提权时普通用户
+    没有写权限，此时退回用户目录，避免启动即报权限错误。
+
+    Returns:
+        可写位置的注册表文件路径；程序目录可写时即 ``DEFAULT_REGISTRY``。
+    """
+    if DEFAULT_REGISTRY.exists() or is_writable(DEFAULT_REGISTRY.parent):
+        return DEFAULT_REGISTRY
+    home = Path.home() / ".kb-gateway"
+    legacy = home / "kb_registry.yaml"
+    return legacy if legacy.exists() else home / "config" / "kb_registry.yaml"
+
+
+def registry_file() -> Path:
+    """返回生效的注册表路径：``KB_CONFIG`` 优先，否则用可写的默认位置。
+
+    Returns:
+        注册表文件路径（不保证文件已存在）。
+    """
+    env = os.environ.get("KB_CONFIG")
+    return Path(env).expanduser() if env else default_registry()
 
 
 class RegistryContext:
@@ -44,10 +92,6 @@ class RegistryContext:
             if Path(repo_rel).match(rule.glob):
                 matched = rule
         return matched
-
-
-def registry_file() -> Path:
-    return Path(os.environ.get("KB_CONFIG", DEFAULT_REGISTRY)).expanduser()
 
 
 def load_registry(path: Path | str | None = None) -> RegistryContext:

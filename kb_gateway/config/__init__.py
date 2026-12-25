@@ -17,6 +17,8 @@ from .models import (
 from .registry import (
     DEFAULT_REGISTRY,
     RegistryContext,
+    app_dir,
+    default_registry,
     load_raw,
     load_registry,
     registry_file,
@@ -38,6 +40,8 @@ __all__ = [
     "RegistryContext",
     "SourceType",
     "StorageConfig",
+    "app_dir",
+    "default_registry",
     "load_raw",
     "load_registry",
     "registry_file",

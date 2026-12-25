@@ -67,9 +67,10 @@ embedding:
     #   revision: master
     #   dim: 0
 storage:
-  lancedb_path: ~/.kb-gateway/data/lance
-  sqlite_path: ~/.kb-gateway/data/meta.db
-  model_cache_path: ~/.kb-gateway/models   # 本地模型只能下载到该目录内
+  # 相对注册表所在目录（config/ 的上一级即程序目录）；要换盘可改写为绝对路径
+  lancedb_path: ../.kb-data/lance
+  sqlite_path: ../.kb-data/meta.db
+  model_cache_path: ../.kb-data/models   # 本地模型只能下载到该目录内
 maintenance:
   optimize: true            # 索引收尾只排任务，由后台 worker 合并小文件并清理历史版本
   retention_days: 7         # 历史版本保留天数；0 表示只保留最新版本（不能回滚且要求无并发读写）
@@ -469,9 +470,9 @@ def build_parser() -> argparse.ArgumentParser:
     common.add_argument(
         "--config",
         default=argparse.SUPPRESS,
-        help="注册表路径，默认 KB_CONFIG 或 ~/.kb-gateway/kb_registry.yaml",
+        help="注册表路径，默认 KB_CONFIG 或程序目录下的 config/kb_registry.yaml",
     )
-    parser.add_argument("--config", help="注册表路径，默认 KB_CONFIG 或 ~/.kb-gateway/kb_registry.yaml")
+    parser.add_argument("--config", help="注册表路径，默认 KB_CONFIG 或程序目录下的 config/kb_registry.yaml")
     sub = parser.add_subparsers(dest="command", required=True)
 
     init = sub.add_parser("init", help="生成注册表模板", parents=[common])
