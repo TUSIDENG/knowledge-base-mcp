@@ -540,7 +540,10 @@ class DesktopApp:
             self._apply_config()
 
     def _apply_config(self) -> None:
-        """校验并应用当前输入的注册表路径，同时记住选择。"""
+        """校验并应用当前输入的注册表路径，同时记住选择。
+
+        服务已在运行时立即重启，否则后台进程仍沿用启动时加载的旧注册表。
+        """
         path = Path(self.config_var.get().strip() or str(default_config_path())).expanduser()
         if not path.exists():
             messagebox.showerror("注册表不存在", f"{path}\n请选择已有注册表，或点击“生成模板”。")
@@ -554,6 +557,20 @@ class DesktopApp:
         self._load_kb_ids()
         self.refresh(schedule=False)
         self._log(f"已使用注册表：{path}（{len(self._kb_ids)} 个知识库）")
+        if self.controller.is_running():
+            self._log("服务仍在使用旧注册表，正在重启…")
+            self._run_async(self._restart_service)
+
+    def _restart_service(self) -> str:
+        """重启后台服务，使其重新加载当前注册表。
+
+        Returns:
+            面向用户的结果说明。
+        """
+        stopped = self.controller.stop()
+        if self.controller.is_running():
+            return f"{stopped}；服务未被停止，请手动结束进程后重新启动以加载新注册表"
+        return f"{stopped}；{self.controller.start()}"
 
     def _open_config(self) -> None:
         """用系统默认程序打开当前注册表，便于补充 knowledge_bases。"""
