@@ -5,6 +5,7 @@
 Examples:
     uv run --no-project python packaging/build.py
     uv run --no-project python packaging/build.py --python 3.12 --skip-smoke
+    uv run --no-project python packaging/build.py --incremental --skip-smoke
 """
 
 from __future__ import annotations
@@ -29,6 +30,7 @@ PACK_ENV = ROOT / ".packenv"
 REQUIREMENTS = ROOT / "build" / "requirements.txt"
 BINARY_NAME = "kb-gateway.exe" if os.name == "nt" else "kb-gateway"
 DESKTOP_BINARY_NAME = "kb-gateway-desktop.exe" if os.name == "nt" else "kb-gateway-desktop"
+STAMP_NAME = ".build-stamp"
 
 SMOKE_CONFIG = """version: 1
 embedding:
@@ -125,19 +127,11 @@ def _reset_env() -> None:
     raise SystemExit(f"无法清理构建环境：{PACK_ENV}（请关闭占用该目录的进程后重试）")
 
 
-def _prepare_env(uv: str, wheel: Path, python_version: str) -> Path:
-    """创建隔离构建环境，按 uv.lock 安装运行时依赖后放入 wheel 与 PyInstaller。
-
-    运行时依赖从 ``uv.lock`` 导出，保证二进制与锁文件、wheel 使用同一套版本；
-    否则 resolver 可能选到比开发环境更新的间接依赖。
+def _export_requirements(uv: str) -> None:
+    """从 ``uv.lock`` 导出运行时依赖清单。
 
     Args:
         uv: uv 可执行文件路径。
-        wheel: 当前版本的 wheel 路径。
-        python_version: 构建用 Python 版本，如 ``3.12``。
-
-    Returns:
-        构建环境中的 Python 解释器路径。
     """
     REQUIREMENTS.parent.mkdir(parents=True, exist_ok=True)
     _run(
@@ -153,12 +147,83 @@ def _prepare_env(uv: str, wheel: Path, python_version: str) -> Path:
             str(REQUIREMENTS),
         ]
     )
+
+
+def _env_fingerprint(python_version: str) -> str:
+    """计算构建环境的依赖指纹，用于判断既有环境能否复用。
+
+    Args:
+        python_version: 构建用 Python 版本，如 ``3.12``。
+
+    Returns:
+        依赖清单内容与解释器版本共同决定的 SHA256 摘要。
+    """
+    digest = hashlib.sha256()
+    digest.update(REQUIREMENTS.read_bytes())
+    digest.update(b"|")
+    digest.update(python_version.encode("utf-8"))
+    return digest.hexdigest()
+
+
+def _can_reuse_env(venv_python: Path, fingerprint: str) -> bool:
+    """判断已有构建环境的依赖是否与当前一致，可以跳过重建。
+
+    Args:
+        venv_python: 构建环境的解释器路径。
+        fingerprint: 当前依赖集合的指纹。
+
+    Returns:
+        解释器、PyInstaller 与指纹标记都存在且指纹匹配时为 True。
+    """
+    pyinstaller = PACK_ENV / ("Scripts/pyinstaller.exe" if os.name == "nt" else "bin/pyinstaller")
+    stamp = PACK_ENV / STAMP_NAME
+    if not (venv_python.exists() and pyinstaller.exists() and stamp.exists()):
+        return False
+    return stamp.read_text(encoding="utf-8").strip() == fingerprint
+
+
+def _prepare_env(uv: str, wheel: Path, python_version: str, incremental: bool = False) -> Path:
+    """创建或复用隔离构建环境，按 uv.lock 安装运行时依赖后放入 wheel 与 PyInstaller。
+
+    运行时依赖从 ``uv.lock`` 导出，保证二进制与锁文件、wheel 使用同一套版本；
+    否则 resolver 可能选到比开发环境更新的间接依赖。``incremental`` 为真且依赖
+    指纹未变时不再重建环境，只重装项目 wheel，省下数百 MB 依赖的安装时间。
+
+    Args:
+        uv: uv 可执行文件路径。
+        wheel: 当前版本的 wheel 路径。
+        python_version: 构建用 Python 版本，如 ``3.12``。
+        incremental: 是否允许复用上一次的构建环境。
+
+    Returns:
+        构建环境中的 Python 解释器路径。
+    """
+    _export_requirements(uv)
+    venv_python = PACK_ENV / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+    fingerprint = _env_fingerprint(python_version)
+    if incremental and _can_reuse_env(venv_python, fingerprint):
+        print("依赖未变化，复用 .packenv，仅重装项目 wheel。", flush=True)
+        _run(
+            [
+                uv,
+                "pip",
+                "install",
+                "--python",
+                str(venv_python),
+                "--no-deps",
+                "--reinstall-package",
+                "kb-gateway",
+                str(wheel),
+            ]
+        )
+        return venv_python
+
     _reset_env()
     _run([uv, "venv", str(PACK_ENV), "--python", python_version])
-    venv_python = PACK_ENV / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
     _run([uv, "pip", "install", "--python", str(venv_python), "--requirement", str(REQUIREMENTS)])
     _run([uv, "pip", "install", "--python", str(venv_python), "--no-deps", str(wheel)])
     _run([uv, "pip", "install", "--python", str(venv_python), "pyinstaller>=6.11"])
+    (PACK_ENV / STAMP_NAME).write_text(fingerprint + "\n", encoding="utf-8")
     return venv_python
 
 
@@ -290,6 +355,12 @@ def _parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="构建 kb-gateway 的 wheel 与跨平台二进制")
     parser.add_argument("--python", help="构建用 Python 版本，默认取当前解释器，例如 3.12")
     parser.add_argument("--skip-smoke", action="store_true", help="跳过构建后的冒烟测试")
+    parser.add_argument(
+        "--incremental",
+        action="store_true",
+        help="增量构建：依赖未变时复用 .packenv，仅重装项目 wheel，适合本地反复出包",
+    )
+    parser.add_argument("--archive", action="store_true", help="增量构建时仍生成压缩包与校验文件")
     return parser.parse_args()
 
 
@@ -305,20 +376,24 @@ def main() -> int:
     python_version = args.python or f"{sys.version_info.major}.{sys.version_info.minor}"
 
     wheel = _build_wheel(uv, version)
-    venv_python = _prepare_env(uv, wheel, python_version)
+    venv_python = _prepare_env(uv, wheel, python_version, incremental=args.incremental)
     desktop = _has_tkinter(venv_python)
     if not desktop:
         print("提示：构建环境缺少 tkinter，跳过桌面版，仅产出行命令版。", flush=True)
     binary, desktop_binary = _run_pyinstaller(venv_python, desktop)
     if not args.skip_smoke:
         _smoke_test(binary)
-    archive = _archive(version)
-    checksum = _write_checksum(archive)
 
     print(f"wheel:    {wheel}")
     print(f"binary:   {binary}")
     if desktop_binary is not None:
         print(f"desktop:  {desktop_binary}")
+    if args.incremental and not args.archive:
+        print("增量构建未生成压缩包；需要发布包请加 --archive。")
+        return 0
+
+    archive = _archive(version)
+    checksum = _write_checksum(archive)
     print(f"archive:  {archive}")
     print(f"checksum: {checksum}")
     return 0
